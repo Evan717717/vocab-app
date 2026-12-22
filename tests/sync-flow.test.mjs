@@ -173,6 +173,8 @@ function createMockGitHub(initialWords, { validTokens = ['valid-token-1'] } = {}
   const putHistory = [];
   const getHistory = [];
 
+  let failNextPutAfterWriteFlag = false;
+
   const mock = {
     getWords() {
       return JSON.parse(remoteText);
@@ -194,6 +196,9 @@ function createMockGitHub(initialWords, { validTokens = ['valid-token-1'] } = {}
       const gate = new Promise((r) => { release = r; });
       putGate = { gate, release, startedResolve };
       return { started, release };
+    },
+    failNextPutAfterWrite() {
+      failNextPutAfterWriteFlag = true;
     },
     putHistory,
     getHistory,
@@ -268,6 +273,10 @@ function createMockGitHub(initialWords, { validTokens = ['valid-token-1'] } = {}
           words: JSON.parse(decoded),
           sha,
         });
+        if (failNextPutAfterWriteFlag) {
+          failNextPutAfterWriteFlag = false;
+          throw new TypeError('Network connection lost after server write');
+        }
         return {
           ok: true,
           status: 200,
@@ -895,5 +904,193 @@ test('Issue 7: syncPendingToGitHub 寫回 words.json 使用 1 格縮排且檔尾
     assert.ok(changedLines.every((c) => /"(level|due|lastReviewed|updatedAt)"/.test(c.after)));
   } finally {
     globalThis.fetch = savedFetch;
+  }
+});
+
+// ============================================================================
+// 複審問題 A～D
+// ============================================================================
+
+function makeTwelveFakeWords() {
+  return Array.from({ length: 12 }, (_, idx) => {
+    const n = String(idx + 1).padStart(2, '0');
+    return {
+      id: `real${n}`,
+      word: `word${n}`,
+      pos: ['n.'],
+      meaning: `測試解釋 ${n}`,
+      example: `Example ${n}.`,
+      similar: '',
+      note: '',
+      detail: '',
+      images: [],
+      level: 3,
+      due: '2027-01-08',
+      lastReviewed: null,
+      legacyErrorDate: null,
+      createdAt: null,
+      updatedAt: '2027-01-01T00:00:00Z',
+      notionId: null,
+    };
+  });
+}
+
+test('Issue A: 同步進行中複習第 11 張並切到範例模式，同步完成不污染遠端、不丟第 11 張、不覆蓋範例畫面', async () => {
+  const twelveWords = makeTwelveFakeWords();
+  const gh = createMockGitHub(twelveWords);
+  const app = await mountApp({ mockGitHub: gh });
+
+  try {
+    const putGate = gh.pauseNextPut();
+
+    // 連按 10 次「記得」觸發批次自動同步，PUT 暫停中
+    for (let i = 0; i < 10; i += 1) {
+      app.advanceMs(1000);
+      await app.el('remember-btn').click();
+    }
+    await putGate.started;
+
+    // 同步進行中再複習第 11 張（word11）
+    assert.equal(app.el('front-word').textContent, 'word11');
+    app.advanceMs(1000);
+    await app.el('remember-btn').click();
+
+    // 切換到範例模式並按一次「記得」（subsidy）
+    await app.el('settings-open-btn').click();
+    await app.el('settings-demo-btn').click();
+    await app.flush();
+    assert.equal(app.el('front-word').textContent, 'subsidy');
+
+    app.advanceMs(1000);
+    await app.el('remember-btn').click();
+    assert.equal(app.el('front-word').textContent, 'foible');
+
+    // 讓進行中的 GitHub 同步完成
+    putGate.release();
+    await app.flush();
+
+    // 檢查 1：範例畫面不可出現真實單字，仍維持範例模式與 foible
+    assert.equal(app.el('front-word').textContent, 'foible');
+    assert.equal(app.el('sync-status-btn').dataset.state, 'demo');
+
+    // 切回 GitHub（「儲存權杖並同步」）
+    await app.el('settings-open-btn').click();
+    app.el('settings-token-input').value = 'valid-token-1';
+    await app.el('settings-save-token-btn').click();
+    await app.flush();
+
+    const remoteWords = gh.getWords();
+    // 檢查 2：遠端沒有範例資料
+    assert.equal(
+      remoteWords.some((w) => String(w.id).startsWith('sample')),
+      false,
+      `遠端不應包含範例資料：${remoteWords.map((w) => w.id).join(', ')}`,
+    );
+    // 檢查 3：同步中複習的第 11 張（word11）結果仍在並已寫回遠端（Lv.3 -> Lv.4）
+    const remoteWord11 = remoteWords.find((w) => w.id === 'real11');
+    assert.equal(remoteWord11.level, 4);
+    assert.equal(remoteWord11.due, '2027-01-15');
+  } finally {
+    app.cleanup();
+  }
+});
+
+test('Issue B: 離線按「記得」→ 恢復網路並用「儲存權杖並同步」完成同步 → 按復原 → 同步寫回遠端', async () => {
+  const gh = createMockGitHub(makeFakeWords());
+  const app = await mountApp({ mockGitHub: gh });
+
+  try {
+    // 離線對 alpha（Lv.3, due 2027-01-08）按「記得」
+    gh.setOffline(true);
+    app.advanceMs(1000);
+    await app.el('remember-btn').click();
+    await app.flush();
+
+    // 恢復網路，透過設定「儲存權杖並同步」完成同步（遠端變成 Lv.4）
+    gh.setOffline(false);
+    await app.el('settings-open-btn').click();
+    app.el('settings-token-input').value = 'valid-token-1';
+    await app.el('settings-save-token-btn').click();
+    await app.flush();
+
+    assert.equal(gh.getWords().find((w) => w.id === 'w001').level, 4);
+
+    // 按復原 → 應放入待同步佇列，同步後遠端寫回 Lv.3
+    app.advanceMs(5000);
+    await app.el('undo-btn').click();
+    assert.equal(app.el('sync-status-btn').dataset.state, 'pending');
+
+    await app.el('sync-status-btn').click();
+    await app.flush();
+
+    const remoteAlpha = gh.getWords().find((w) => w.id === 'w001');
+    assert.equal(remoteAlpha.level, 3);
+    assert.equal(remoteAlpha.due, '2027-01-08');
+  } finally {
+    app.cleanup();
+  }
+});
+
+test('Issue C: 伺服器已寫入但回應中斷後按「復原」，下次同步仍能寫回遠端', async () => {
+  const gh = createMockGitHub([makeFakeWords()[0]]);
+  const app = await mountApp({ mockGitHub: gh });
+
+  try {
+    // 模擬伺服器寫入成功，但回應途中斷線
+    gh.failNextPutAfterWrite();
+
+    app.advanceMs(1000);
+    await app.el('remember-btn').click();
+    await app.flush();
+
+    // 伺服器實際上已經寫成 Lv.4，但前端收到連線失敗
+    assert.equal(gh.getWords()[0].level, 4);
+    assert.equal(app.el('sync-status-btn').dataset.state, 'error');
+
+    // 使用者按「復原最後一張」並再次同步
+    app.advanceMs(5000);
+    await app.el('done-undo-btn').click();
+    assert.equal(app.el('sync-status-btn').dataset.state, 'pending');
+
+    await app.el('sync-status-btn').click();
+    await app.flush();
+
+    // 遠端必須被寫回原本的 Lv.3 與 due 2027-01-08
+    const remoteAlpha = gh.getWords()[0];
+    assert.equal(remoteAlpha.level, 3);
+    assert.equal(remoteAlpha.due, '2027-01-08');
+  } finally {
+    app.cleanup();
+  }
+});
+
+test('Issue D: 跨日後回到前景重建清單時清空 GitHub 復原紀錄，且復原不產生重複卡片', async () => {
+  const gh = createMockGitHub(makeFakeWords()); // alpha (Lv.3, due 01-08), beta (Lv.5, due 01-09)
+  const app = await mountApp({
+    mockGitHub: gh,
+    initialDateIso: '2027-01-10T22:00:00.000Z',
+  });
+
+  try {
+    // 1/10 對 alpha 按「忘了」→ Lv.2, due 2027-01-11
+    await app.el('forgot-btn').click();
+    await app.flush();
+    assert.equal(app.el('undo-btn').classList.contains('hidden'), false);
+
+    // 1/11 回到前景（visibilitychange -> visible），alpha 與 beta 都到期（共 2 張）
+    app.setNow('2027-01-11T08:00:00.000Z');
+    app.document.visibilityState = 'visible';
+    await app.document.dispatchEvent('visibilitychange');
+    await app.flush();
+
+    assert.equal(app.el('remaining-badge').textContent, '今日剩 2 張');
+    // 跨日重建清單後，GitHub 模式的復原紀錄必須已清空（按鈕隱藏）
+    assert.equal(app.el('undo-btn').classList.contains('hidden'), true);
+
+    // 就算嘗試點擊復原按鈕，也不得把舊 alpha 重複放回清單變成 3 張
+    await app.el('undo-btn').click();
+    assert.equal(app.el('remaining-badge').textContent, '今日剩 2 張');
+  } finally {
+    app.cleanup();
   }
 });
