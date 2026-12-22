@@ -13,15 +13,18 @@ import {
   reviewWord,
 } from './scheduler.js';
 import {
+  clearAddDraft,
   clearCachedWords,
   clearPendingChanges,
   clearToken,
   getToken,
+  loadAddDraft,
   loadCachedWords,
   loadMeta,
   loadPendingChanges,
   loadSettings,
   loadUndoGuards,
+  saveAddDraft,
   saveCachedWords,
   saveMeta,
   savePendingChanges,
@@ -33,8 +36,34 @@ import { fetchWordsFromGitHub, syncPendingToGitHub } from './github.js';
 import { renderMarkdown } from './markdown.js';
 import { isSpeechSupported, speakText, stopSpeaking } from './speech.js';
 import { playCompleteSound, playForgotSound, playRememberSound } from './sound.js';
+import {
+  POS_OPTIONS,
+  applyWordEdit,
+  cleanWordText,
+  createNewWord,
+  extractEditableSnapshot,
+  findDuplicateWord,
+  hasEditableChanges,
+  normalizePosList,
+  normalizeWordForCompare,
+} from './word-form.js';
 
 const BATCH_SYNC_THRESHOLD = 10;
+const REVIEW_INPUT_GUARD_MS = 400;
+const ADD_SAVE_GUARD_MS = 400;
+const ALL_VIEW_IDS = ['setup-view', 'loading-view', 'review-view', 'done-view', 'word-form-view'];
+
+function createEmptyAddDraft() {
+  return {
+    word: '',
+    pos: [],
+    meaning: '',
+    example: '',
+    similar: '',
+    note: '',
+    moreExpanded: false,
+  };
+}
 
 const initialMeta = loadMeta();
 const state = {
@@ -42,8 +71,11 @@ const state = {
   dueQueue: [],
   sessionTotal: 0,
   sessionReviewed: 0,
+  renderedCardId: null,
   isFlipped: false,
   isAnimating: false,
+  reviewInputGuardUntil: 0,
+  addSaveGuardUntil: 0,
   pending: loadPendingChanges(initialMeta.mode),
   undoGuards: initialMeta.mode === 'github' ? loadUndoGuards() : {},
   settings: loadSettings(),
@@ -54,6 +86,16 @@ const state = {
   },
   syncStatus: 'idle', // idle | synced | pending | syncing | error | demo
   isSyncing: false,
+  syncQueued: false,
+  isSavingWord: false,
+  needsQueueRebuildOnToday: false,
+  wordFormMode: 'add', // add | edit
+  editingWordId: null,
+  editingOriginalSnapshot: null,
+  pendingDiscardAction: null,
+  addDraft: loadAddDraft(initialMeta.mode) || createEmptyAddDraft(),
+  selectedPos: [],
+  extraPosOptions: [],
   todayStr: getTodayDateStr(),
 };
 
@@ -96,13 +138,22 @@ function bindElements() {
     'loading-view', 'loading-text',
     'review-view', 'flashcard', 'card-front', 'card-back',
     'front-level', 'front-due', 'front-word', 'front-pos', 'front-speak-btn',
-    'back-word', 'back-pos', 'back-level', 'back-speak-word-btn',
+    'back-word', 'back-pos', 'back-level', 'back-edit-btn', 'back-speak-word-btn',
     'back-meaning', 'back-example-section', 'back-example', 'back-speak-example-btn',
     'back-similar-section', 'back-similar',
     'back-note-section', 'back-note',
     'back-detail-section', 'back-detail',
     'undo-btn', 'undo-label', 'forgot-btn', 'forgot-hint', 'remember-btn', 'remember-hint',
     'done-view', 'done-summary', 'done-undo-btn', 'done-sync-btn',
+    'word-form-view', 'word-form-title', 'word-form-subtitle', 'word-form',
+    'word-form-word', 'word-form-error',
+    'word-form-more-toggle', 'word-form-more-toggle-text', 'word-form-more-fields',
+    'word-form-pos-group', 'word-form-meaning', 'word-form-example',
+    'word-form-similar', 'word-form-note',
+    'word-form-detail-group', 'word-form-detail',
+    'word-form-discard-banner', 'word-form-discard-stay-btn', 'word-form-discard-confirm-btn',
+    'word-form-cancel-btn', 'word-form-save-btn',
+    'bottom-nav', 'nav-today-btn', 'nav-add-btn',
     'settings-modal', 'settings-close-btn',
     'settings-mode-label', 'settings-pending-label', 'settings-last-sync-label',
     'settings-token-input', 'settings-toggle-token',
@@ -176,17 +227,47 @@ function updateSettingsSyncSummary() {
     : '上次同步：尚未同步';
 }
 
-function showView(viewId) {
-  for (const id of ['setup-view', 'loading-view', 'review-view', 'done-view']) {
-    el[id].classList.toggle('hidden', id !== viewId);
+function updateBottomNav(viewId) {
+  if (!el['bottom-nav']) return;
+  const shouldHide = viewId === 'setup-view' || viewId === 'loading-view';
+  el['bottom-nav'].classList.toggle('hidden', shouldHide);
+  if (shouldHide) return;
+
+  const isAddActive = viewId === 'word-form-view' && state.wordFormMode === 'add';
+  const isTodayActive = !isAddActive;
+
+  if (el['nav-today-btn']) {
+    el['nav-today-btn'].classList.toggle('active', isTodayActive);
+    if (isTodayActive) {
+      el['nav-today-btn'].setAttribute('aria-current', 'page');
+    } else {
+      el['nav-today-btn'].removeAttribute?.('aria-current');
+    }
   }
+  if (el['nav-add-btn']) {
+    el['nav-add-btn'].classList.toggle('active', isAddActive);
+    if (isAddActive) {
+      el['nav-add-btn'].setAttribute('aria-current', 'page');
+    } else {
+      el['nav-add-btn'].removeAttribute?.('aria-current');
+    }
+  }
+}
+
+function showView(viewId) {
+  for (const id of ALL_VIEW_IDS) {
+    if (el[id]) {
+      el[id].classList.toggle('hidden', id !== viewId);
+    }
+  }
+  updateBottomNav(viewId);
   if (viewId === 'setup-view') {
     renderTopbar();
   }
 }
 
 function getActiveViewId() {
-  for (const id of ['setup-view', 'loading-view', 'review-view', 'done-view']) {
+  for (const id of ALL_VIEW_IDS) {
     if (el[id] && !el[id].classList.contains('hidden')) {
       return id;
     }
@@ -264,35 +345,20 @@ function updateUndoUI() {
   }
 }
 
-function renderCurrentCard(withEnterAnimation = false) {
-  stopSpeaking();
-  state.isFlipped = false;
-  showView(state.dueQueue.length === 0 ? 'done-view' : 'review-view');
-  renderTopbar();
-  updateUndoUI();
+function updateDecisionHints(word) {
+  if (!word) return;
+  const nextLevel = Math.min(Math.max(Number(word.level) || MIN_ACTIVE_LEVEL, MIN_ACTIVE_LEVEL) + 1, MAX_LEVEL);
+  const nextDays = state.settings.intervals[nextLevel] ?? DEFAULT_INTERVALS[nextLevel];
+  const forgotDays = state.settings.intervals[MIN_ACTIVE_LEVEL] ?? DEFAULT_INTERVALS[MIN_ACTIVE_LEVEL];
+  el['remember-hint'].textContent = `Lv.${nextLevel}・${nextDays} 天後`;
+  el['forgot-hint'].textContent = `回 Lv.2・${forgotDays} 天後`;
+}
 
-  if (state.dueQueue.length === 0) {
-    const summaryText = state.sessionReviewed > 0
-      ? `本次完成了 ${state.sessionReviewed} 個單字。`
-      : '今天沒有到期的單字，好好休息吧！';
-    el['done-summary'].textContent = summaryText;
-    return;
-  }
-
-  const word = state.dueQueue[0];
-  const card = el.flashcard;
-
-  card.classList.remove('anim-enter', 'anim-flip', 'anim-exit-left', 'anim-exit-right');
-  card.style.transform = '';
-  card.style.opacity = '';
-  if (withEnterAnimation && state.settings.animations) {
-    void card.offsetWidth;
-    card.classList.add('anim-enter');
-  }
+function renderCardContent(word) {
+  if (!word) return;
+  state.renderedCardId = word.id;
 
   // 正面
-  el['card-front'].classList.remove('hidden');
-  el['card-back'].classList.add('hidden');
   el['front-level'].textContent = `Lv. ${word.level}`;
   el['front-due'].textContent = word.due ? `到期 ${word.due}` : '';
   el['front-word'].textContent = word.word || '';
@@ -332,18 +398,45 @@ function renderCurrentCard(withEnterAnimation = false) {
     el['back-detail-section'].classList.add('hidden');
   }
 
-  // 動態顯示按鈕上的下次天數提示
-  const nextLevel = Math.min(Math.max(Number(word.level) || MIN_ACTIVE_LEVEL, MIN_ACTIVE_LEVEL) + 1, MAX_LEVEL);
-  const nextDays = state.settings.intervals[nextLevel] ?? DEFAULT_INTERVALS[nextLevel];
-  const forgotDays = state.settings.intervals[MIN_ACTIVE_LEVEL] ?? DEFAULT_INTERVALS[MIN_ACTIVE_LEVEL];
-  el['remember-hint'].textContent = `Lv.${nextLevel}・${nextDays} 天後`;
-  el['forgot-hint'].textContent = `回 Lv.2・${forgotDays} 天後`;
+  updateDecisionHints(word);
 
   // 發音支援檢查
   const speechOk = isSpeechSupported();
   el['front-speak-btn'].classList.toggle('hidden', !speechOk);
   el['back-speak-word-btn'].classList.toggle('hidden', !speechOk);
   el['back-speak-example-btn'].classList.toggle('hidden', !speechOk);
+}
+
+function renderCurrentCard(withEnterAnimation = false) {
+  stopSpeaking();
+  state.isFlipped = false;
+  showView(state.dueQueue.length === 0 ? 'done-view' : 'review-view');
+  renderTopbar();
+  updateUndoUI();
+
+  if (state.dueQueue.length === 0) {
+    state.renderedCardId = null;
+    const summaryText = state.sessionReviewed > 0
+      ? `本次完成了 ${state.sessionReviewed} 個單字。`
+      : '今天沒有到期的單字，好好休息吧！';
+    el['done-summary'].textContent = summaryText;
+    return;
+  }
+
+  const word = state.dueQueue[0];
+  const card = el.flashcard;
+
+  card.classList.remove('anim-enter', 'anim-flip', 'anim-exit-left', 'anim-exit-right');
+  card.style.transform = '';
+  card.style.opacity = '';
+  if (withEnterAnimation && state.settings.animations) {
+    void card.offsetWidth;
+    card.classList.add('anim-enter');
+  }
+
+  el['card-front'].classList.remove('hidden');
+  el['card-back'].classList.add('hidden');
+  renderCardContent(word);
 }
 
 function flipCard() {
@@ -369,6 +462,7 @@ function applyWordUpdateInMemory(updatedWord) {
 
 function handleDecision(outcome) {
   if (state.dueQueue.length === 0 || state.isAnimating) return;
+  if (Date.now() < state.reviewInputGuardUntil) return;
   stopSpeaking();
 
   const mode = getCurrentMode();
@@ -427,7 +521,13 @@ function handleDecision(outcome) {
 
   const advance = () => {
     state.isAnimating = false;
-    renderCurrentCard(true);
+    const activeView = getActiveViewId();
+    if (activeView === 'review-view' || activeView === 'done-view') {
+      renderCurrentCard(true);
+    } else {
+      renderTopbar();
+      updateUndoUI();
+    }
     // 每滿 10 張或今日全部複習完時自動批次同步
     if (getCurrentMode() === 'github' && (getPendingCount() >= BATCH_SYNC_THRESHOLD || finishedSession)) {
       syncNow({ silent: true });
@@ -452,10 +552,10 @@ function handleUndo() {
   const entry = stack.pop();
   const prev = entry.previousWord;
   const reviewedUpdatedAt = entry.reviewedWord ? entry.reviewedWord.updatedAt : null;
+  const currentInMemory = state.words.find((w) => w.id === prev.id) || null;
 
   // 若這個字在復原前已被另一台裝置更新（本機已同步到較新的遠端版本），不覆蓋並提示
   if (mode === 'github' && reviewedUpdatedAt) {
-    const currentInMemory = state.words.find((w) => w.id === prev.id);
     if (
       currentInMemory
       && currentInMemory.updatedAt
@@ -468,11 +568,22 @@ function handleUndo() {
     }
   }
 
-  let restoredWord = prev;
+  // 只還原等級與日期相關欄位，保留最新編輯內容
+  const baseRestored = currentInMemory
+    ? {
+      ...currentInMemory,
+      level: prev.level,
+      due: prev.due,
+      lastReviewed: prev.lastReviewed,
+      legacyErrorDate: prev.legacyErrorDate,
+    }
+    : { ...prev };
+
+  let restoredWord = baseRestored;
   if (mode === 'github') {
     // GitHub 模式的復原一律帶新 updatedAt 放進待同步佇列並保留復原保護，不猜測遠端狀態
     restoredWord = {
-      ...prev,
+      ...baseRestored,
       updatedAt: createNewerIso(reviewedUpdatedAt),
     };
     applyWordUpdateInMemory(restoredWord);
@@ -482,9 +593,12 @@ function handleUndo() {
       saveUndoGuards(state.undoGuards);
     }
   } else {
-    applyWordUpdateInMemory(prev);
+    applyWordUpdateInMemory(baseRestored);
     if (entry.hadPendingBefore && entry.previousPendingEntry) {
-      state.pending[prev.id] = entry.previousPendingEntry;
+      state.pending[prev.id] = {
+        ...baseRestored,
+        updatedAt: entry.previousPendingEntry.updatedAt,
+      };
     } else {
       delete state.pending[prev.id];
     }
@@ -500,10 +614,11 @@ function handleUndo() {
 
   updateSyncIndicator();
   renderCurrentCard(true);
-  showToast(`已復原「${prev.word}」`);
+  showToast(`已復原「${restoredWord.word}」`);
 }
 
 function rebuildQueueFromWords() {
+  state.needsQueueRebuildOnToday = false;
   state.todayStr = getEffectiveTodayStr();
   state.dueQueue = getDueWords(state.words, state.todayStr);
   state.sessionTotal = state.dueQueue.length;
@@ -513,17 +628,29 @@ function rebuildQueueFromWords() {
 
 function refreshDueQueueAfterSync() {
   const prevToday = state.todayStr;
-  state.todayStr = getEffectiveTodayStr();
-  if (state.todayStr !== prevToday) {
+  const currentToday = getEffectiveTodayStr();
+  const dateChanged = currentToday !== prevToday;
+  state.todayStr = currentToday;
+  if (dateChanged) {
     state.undoStacks.github = [];
   }
+
+  const activeView = getActiveViewId();
+  if (activeView === 'word-form-view') {
+    state.dueQueue = getDueWords(state.words, state.todayStr);
+    if (dateChanged) {
+      state.needsQueueRebuildOnToday = true;
+    }
+    renderTopbar();
+    return;
+  }
+
   const prevCurrent = state.dueQueue[0] || null;
   const prevQueueLen = state.dueQueue.length;
 
   state.dueQueue = getDueWords(state.words, state.todayStr);
   const nextCurrent = state.dueQueue[0] || null;
 
-  const activeView = getActiveViewId();
   if (activeView !== 'review-view' && activeView !== 'done-view') {
     return;
   }
@@ -542,7 +669,11 @@ function refreshDueQueueAfterSync() {
   }
 }
 
-async function syncNow({ silent = false } = {}) {
+function isBrowserOffline() {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+async function syncNow({ silent = false, queueIfBusy = false } = {}) {
   if (getCurrentMode() === 'demo') {
     if (!silent) showToast('目前為範例模式，不會寫回 GitHub');
     updateSyncIndicator();
@@ -554,7 +685,17 @@ async function syncNow({ silent = false } = {}) {
     updateSyncIndicator();
     return false;
   }
-  if (state.isSyncing) return false;
+  if (state.isSyncing) {
+    if (queueIfBusy) {
+      state.syncQueued = true;
+    }
+    return false;
+  }
+  if (isBrowserOffline()) {
+    updateSyncIndicator();
+    if (!silent) showToast('目前離線，變更已保存在本機，待連線後同步');
+    return false;
+  }
 
   state.isSyncing = true;
   updateSyncIndicator('syncing', '同步中…');
@@ -596,6 +737,7 @@ async function syncNow({ silent = false } = {}) {
 
     // 若等待同步回應期間使用者已切到範例模式，不得更動目前模式的記憶體狀態、清單與畫面
     if (getCurrentMode() !== 'github') {
+      state.syncQueued = false;
       updateSyncIndicator();
       return true;
     }
@@ -611,16 +753,29 @@ async function syncNow({ silent = false } = {}) {
       const names = conflictedUndoWords.map((c) => `「${c.word}」`).join('、');
       showToast(`${names}已被其他裝置更新，未覆蓋遠端資料`, 4200);
     } else if (!silent) {
-      showToast(syncedIds.length > 0 ? `已同步 ${syncedIds.length} 筆複習結果` : '已與 GitHub 保持最新');
+      showToast(syncedIds.length > 0 ? `已同步 ${syncedIds.length} 筆變更` : '已與 GitHub 保持最新');
+    }
+
+    // 若同步進行中又有新增／編輯排隊等待同步，立即再同步一次
+    if (state.syncQueued) {
+      state.syncQueued = false;
+      if (getCurrentMode() === 'github' && getToken() && getPendingCount() > 0 && !isBrowserOffline()) {
+        return syncNow({ silent: true, queueIfBusy: true });
+      }
     }
     return true;
   } catch (err) {
     state.isSyncing = false;
+    state.syncQueued = false;
     if (getCurrentMode() !== 'github') {
       updateSyncIndicator();
       return false;
     }
-    updateSyncIndicator('error', '同步失敗');
+    if (isBrowserOffline()) {
+      updateSyncIndicator();
+    } else {
+      updateSyncIndicator('error', '同步失敗');
+    }
     if (!silent) {
       showToast(err.message || '同步失敗，結果仍保存在本機', 4000);
     }
@@ -763,12 +918,440 @@ async function handleReturnToForeground() {
     return;
   }
 
+  if (activeView === 'word-form-view') {
+    state.needsQueueRebuildOnToday = true;
+    if (startMode === 'github' && getToken()) {
+      await syncNow({ silent: true });
+    }
+    return;
+  }
+
   if (startMode === 'github' && getToken()) {
     await syncNow({ silent: true });
     if (getCurrentMode() !== 'github') return;
   }
   if (getCurrentMode() !== startMode) return;
+  if (getActiveViewId() === 'word-form-view') {
+    state.needsQueueRebuildOnToday = true;
+    return;
+  }
   rebuildQueueFromWords();
+}
+
+// ---------- 新增／編輯共用表單（T-003） ----------
+
+function clearWordFormError() {
+  if (!el['word-form-error']) return;
+  el['word-form-error'].textContent = '';
+  el['word-form-error'].classList.add('hidden');
+}
+
+function showWordFormError(message, { focusWord = false } = {}) {
+  if (!el['word-form-error']) return;
+  el['word-form-error'].textContent = message;
+  el['word-form-error'].classList.remove('hidden');
+  if (focusWord) {
+    el['word-form-word']?.focus?.({ preventScroll: true });
+  }
+  el['word-form-error'].scrollIntoView?.({ block: 'center' });
+}
+
+function hideDiscardBanner() {
+  state.pendingDiscardAction = null;
+  if (el['word-form-discard-banner']) {
+    el['word-form-discard-banner'].classList.add('hidden');
+  }
+}
+
+function showDiscardBanner(action) {
+  state.pendingDiscardAction = action;
+  if (el['word-form-discard-banner']) {
+    el['word-form-discard-banner'].classList.remove('hidden');
+  }
+}
+
+function renderWordFormPosOptions() {
+  const container = el['word-form-pos-group'];
+  if (!container) return;
+  container.innerHTML = '';
+  const options = [...POS_OPTIONS, ...state.extraPosOptions];
+  for (const pos of options) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pos-option-btn';
+    btn.textContent = pos;
+    btn.dataset.pos = pos;
+    const pressed = state.selectedPos.includes(pos);
+    btn.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+    btn.addEventListener('click', () => {
+      if (state.selectedPos.includes(pos)) {
+        state.selectedPos = state.selectedPos.filter((p) => p !== pos);
+      } else {
+        state.selectedPos = [...state.selectedPos, pos];
+      }
+      btn.setAttribute('aria-pressed', state.selectedPos.includes(pos) ? 'true' : 'false');
+      if (state.wordFormMode === 'add') {
+        syncAddDraftFromDom();
+      }
+      hideDiscardBanner();
+    });
+    container.appendChild(btn);
+  }
+}
+
+function setMoreFieldsExpanded(expanded) {
+  if (!el['word-form-more-fields'] || !el['word-form-more-toggle']) return;
+  el['word-form-more-fields'].classList.toggle('hidden', !expanded);
+  el['word-form-more-toggle'].setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  if (el['word-form-more-toggle-text']) {
+    el['word-form-more-toggle-text'].textContent = expanded ? '收合選填欄位' : '更多欄位（選填）';
+  }
+}
+
+function readWordFormValues() {
+  return {
+    word: el['word-form-word'] ? el['word-form-word'].value : '',
+    pos: normalizePosList(state.selectedPos),
+    meaning: el['word-form-meaning'] ? el['word-form-meaning'].value : '',
+    example: el['word-form-example'] ? el['word-form-example'].value : '',
+    similar: el['word-form-similar'] ? el['word-form-similar'].value : '',
+    note: el['word-form-note'] ? el['word-form-note'].value : '',
+    detail: el['word-form-detail'] ? el['word-form-detail'].value : '',
+  };
+}
+
+function syncAddDraftFromDom() {
+  if (state.wordFormMode !== 'add') return;
+  const moreExpanded = Boolean(
+    el['word-form-more-fields'] && !el['word-form-more-fields'].classList.contains('hidden'),
+  );
+  state.addDraft = {
+    word: el['word-form-word'] ? el['word-form-word'].value : '',
+    pos: [...state.selectedPos],
+    meaning: el['word-form-meaning'] ? el['word-form-meaning'].value : '',
+    example: el['word-form-example'] ? el['word-form-example'].value : '',
+    similar: el['word-form-similar'] ? el['word-form-similar'].value : '',
+    note: el['word-form-note'] ? el['word-form-note'].value : '',
+    moreExpanded,
+  };
+  saveAddDraft(state.addDraft, getCurrentMode());
+}
+
+function applyAddDraftToDom() {
+  const draft = state.addDraft || createEmptyAddDraft();
+  if (el['word-form-word']) el['word-form-word'].value = draft.word;
+  if (el['word-form-meaning']) el['word-form-meaning'].value = draft.meaning;
+  if (el['word-form-example']) el['word-form-example'].value = draft.example;
+  if (el['word-form-similar']) el['word-form-similar'].value = draft.similar;
+  if (el['word-form-note']) el['word-form-note'].value = draft.note;
+  if (el['word-form-detail']) el['word-form-detail'].value = '';
+  state.selectedPos = [...(draft.pos || [])];
+  state.extraPosOptions = [];
+  renderWordFormPosOptions();
+  setMoreFieldsExpanded(Boolean(draft.moreExpanded));
+}
+
+function isEditingDirty() {
+  if (state.wordFormMode !== 'edit' || !state.editingOriginalSnapshot) return false;
+  return hasEditableChanges(state.editingOriginalSnapshot, readWordFormValues());
+}
+
+function enterAddMode() {
+  state.wordFormMode = 'add';
+  state.editingWordId = null;
+  state.editingOriginalSnapshot = null;
+  hideDiscardBanner();
+  clearWordFormError();
+
+  state.addDraft = loadAddDraft(getCurrentMode()) || createEmptyAddDraft();
+
+  if (el['word-form-title']) el['word-form-title'].textContent = '新增單字';
+  if (el['word-form-subtitle']) el['word-form-subtitle'].textContent = '隔天開始複習';
+  if (el['word-form-more-toggle']) el['word-form-more-toggle'].classList.remove('hidden');
+  if (el['word-form-detail-group']) el['word-form-detail-group'].classList.add('hidden');
+  if (el['word-form-cancel-btn']) el['word-form-cancel-btn'].classList.add('hidden');
+
+  applyAddDraftToDom();
+  showView('word-form-view');
+}
+
+function openAddView() {
+  const activeView = getActiveViewId();
+  if (activeView === 'word-form-view' && state.wordFormMode === 'add') {
+    return;
+  }
+  if (activeView === 'word-form-view' && state.wordFormMode === 'edit' && isEditingDirty()) {
+    showDiscardBanner('add');
+    return;
+  }
+  stopSpeaking();
+  enterAddMode();
+}
+
+function openEditView() {
+  if (state.dueQueue.length === 0) return;
+  const currentCard = state.dueQueue[0];
+  const latest = state.words.find((w) => w.id === currentCard.id) || currentCard;
+
+  if (getActiveViewId() === 'word-form-view' && state.wordFormMode === 'add') {
+    syncAddDraftFromDom();
+  }
+
+  stopSpeaking();
+  state.wordFormMode = 'edit';
+  state.editingWordId = latest.id;
+  state.editingOriginalSnapshot = extractEditableSnapshot(latest);
+  hideDiscardBanner();
+  clearWordFormError();
+
+  const existingPos = normalizePosList(latest.pos);
+  state.selectedPos = [...existingPos];
+  state.extraPosOptions = existingPos.filter((p) => !POS_OPTIONS.includes(p));
+
+  if (el['word-form-title']) el['word-form-title'].textContent = '編輯單字';
+  if (el['word-form-subtitle']) el['word-form-subtitle'].textContent = `Lv. ${latest.level}`;
+  if (el['word-form-word']) el['word-form-word'].value = latest.word || '';
+  if (el['word-form-meaning']) el['word-form-meaning'].value = latest.meaning || '';
+  if (el['word-form-example']) el['word-form-example'].value = latest.example || '';
+  if (el['word-form-similar']) el['word-form-similar'].value = latest.similar || '';
+  if (el['word-form-note']) el['word-form-note'].value = latest.note || '';
+  if (el['word-form-detail']) el['word-form-detail'].value = latest.detail || '';
+
+  renderWordFormPosOptions();
+  if (el['word-form-more-toggle']) el['word-form-more-toggle'].classList.add('hidden');
+  if (el['word-form-more-fields']) el['word-form-more-fields'].classList.remove('hidden');
+  if (el['word-form-detail-group']) el['word-form-detail-group'].classList.remove('hidden');
+  if (el['word-form-cancel-btn']) el['word-form-cancel-btn'].classList.remove('hidden');
+
+  showView('word-form-view');
+}
+
+function restoreReviewView({ preferBackForWordId = null } = {}) {
+  state.reviewInputGuardUntil = Date.now() + REVIEW_INPUT_GUARD_MS;
+
+  if (state.needsQueueRebuildOnToday || getEffectiveTodayStr() !== state.todayStr) {
+    rebuildQueueFromWords();
+    return;
+  }
+
+  if (state.dueQueue.length === 0) {
+    state.renderedCardId = null;
+    state.isFlipped = false;
+    const summaryText = state.sessionReviewed > 0
+      ? `本次完成了 ${state.sessionReviewed} 個單字。`
+      : '今天沒有到期的單字，好好休息吧！';
+    el['done-summary'].textContent = summaryText;
+    showView('done-view');
+    renderTopbar();
+    updateUndoUI();
+    return;
+  }
+
+  const currentWord = state.dueQueue[0];
+  const expectedId = preferBackForWordId || state.renderedCardId;
+  const cardChanged = !expectedId || currentWord.id !== expectedId;
+
+  const card = el.flashcard;
+  card.classList.remove('anim-enter', 'anim-flip', 'anim-exit-left', 'anim-exit-right');
+  card.style.transform = '';
+  card.style.opacity = '';
+
+  renderCardContent(currentWord);
+
+  if (cardChanged) {
+    state.isFlipped = false;
+  } else if (preferBackForWordId) {
+    state.isFlipped = true;
+  }
+
+  el['card-front'].classList.toggle('hidden', state.isFlipped);
+  el['card-back'].classList.toggle('hidden', !state.isFlipped);
+  showView('review-view');
+  renderTopbar();
+  updateUndoUI();
+}
+
+function returnToCardBack() {
+  const editedId = state.editingWordId;
+  state.editingWordId = null;
+  state.editingOriginalSnapshot = null;
+  state.wordFormMode = 'add';
+  hideDiscardBanner();
+  clearWordFormError();
+
+  restoreReviewView({ preferBackForWordId: editedId });
+}
+
+function navigateToTodayView() {
+  const wasEdit = getActiveViewId() === 'word-form-view' && state.wordFormMode === 'edit';
+  if (getActiveViewId() === 'word-form-view' && state.wordFormMode === 'add') {
+    syncAddDraftFromDom();
+  }
+  if (wasEdit) {
+    returnToCardBack();
+    return;
+  }
+
+  restoreReviewView();
+}
+
+function openTodayView() {
+  const activeView = getActiveViewId();
+  if (activeView === 'review-view' || activeView === 'done-view') {
+    return;
+  }
+  if (activeView === 'word-form-view' && state.wordFormMode === 'edit' && isEditingDirty()) {
+    showDiscardBanner('today');
+    return;
+  }
+  navigateToTodayView();
+}
+
+function handleWordFormCancel() {
+  if (state.wordFormMode !== 'edit') return;
+  if (isEditingDirty()) {
+    showDiscardBanner('cancel');
+    return;
+  }
+  returnToCardBack();
+}
+
+function handleConfirmDiscard() {
+  const action = state.pendingDiscardAction;
+  hideDiscardBanner();
+  if (action === 'add') {
+    enterAddMode();
+  } else {
+    returnToCardBack();
+  }
+}
+
+function formatDuplicateMessage(dup) {
+  const dueText = dup.due ? dup.due : '未排程';
+  const meaningText = dup.meaning && dup.meaning.trim() ? dup.meaning.trim() : '尚未填寫';
+  return `「${dup.word}」已存在（Lv. ${dup.level}・下次複習：${dueText}・解釋：${meaningText}）`;
+}
+
+function handleWordFormSubmit(e) {
+  if (e && typeof e.preventDefault === 'function') {
+    e.preventDefault();
+  }
+  if (state.isSavingWord) return;
+
+  clearWordFormError();
+  hideDiscardBanner();
+
+  const isEdit = state.wordFormMode === 'edit';
+  const formValues = readWordFormValues();
+  const cleanedWord = cleanWordText(formValues.word);
+  if (!cleanedWord) {
+    if (!isEdit && Date.now() < state.addSaveGuardUntil) {
+      return;
+    }
+    showWordFormError('請輸入單字', { focusWord: true });
+    return;
+  }
+
+  const shouldCheckDuplicate = !isEdit
+    || normalizeWordForCompare(cleanedWord) !== normalizeWordForCompare(state.editingOriginalSnapshot?.word);
+  const duplicate = shouldCheckDuplicate
+    ? findDuplicateWord(state.words, cleanedWord, { excludeId: isEdit ? state.editingWordId : null })
+    : null;
+  if (duplicate) {
+    showWordFormError(formatDuplicateMessage(duplicate), { focusWord: true });
+    return;
+  }
+
+  state.isSavingWord = true;
+  if (el['word-form-save-btn']) el['word-form-save-btn'].disabled = true;
+
+  try {
+    const mode = getCurrentMode();
+
+    if (!isEdit) {
+      const todayStr = getEffectiveTodayStr();
+      const newWord = createNewWord(formValues, todayStr, {
+        existingWords: state.words,
+      });
+
+      const nextPending = { ...state.pending, [newWord.id]: newWord };
+      const savedOk = savePendingChanges(nextPending, mode);
+      if (!savedOk) {
+        showWordFormError('本機儲存空間不足，無法儲存，請稍後再試');
+        showToast('本機儲存失敗，已保留輸入內容', 3500);
+        return;
+      }
+
+      state.pending = nextPending;
+      applyWordUpdateInMemory(newWord);
+      saveCachedWords(state.words, mode);
+
+      // 清空欄位與本機草稿並留在新增畫面，方便連續新增
+      const keepExpanded = Boolean(
+        el['word-form-more-fields'] && !el['word-form-more-fields'].classList.contains('hidden'),
+      );
+      clearAddDraft(mode);
+      state.addDraft = { ...createEmptyAddDraft(), moreExpanded: keepExpanded };
+      state.addSaveGuardUntil = Date.now() + ADD_SAVE_GUARD_MS;
+      applyAddDraftToDom();
+
+      updateSyncIndicator();
+      showToast(`已新增「${newWord.word}」，明天開始複習`);
+
+      if (mode === 'github') {
+        syncNow({ silent: true, queueIfBusy: true });
+      }
+      return;
+    }
+
+    // 編輯模式：以記憶體中最新版本的該單字為底，只覆蓋使用者改過的欄位
+    const latestWord = state.words.find((w) => w.id === state.editingWordId)
+      || state.dueQueue.find((w) => w.id === state.editingWordId);
+    if (!latestWord) {
+      showWordFormError('找不到要編輯的單字');
+      return;
+    }
+
+    const { changed, word: editedWord } = applyWordEdit(
+      latestWord,
+      state.editingOriginalSnapshot,
+      formValues,
+      createNewerIso(latestWord.updatedAt),
+    );
+
+    if (!changed) {
+      returnToCardBack();
+      return;
+    }
+
+    const nextPending = { ...state.pending, [editedWord.id]: editedWord };
+    const savedOk = savePendingChanges(nextPending, mode);
+    if (!savedOk) {
+      showWordFormError('本機儲存空間不足，無法儲存，請稍後再試');
+      showToast('本機儲存失敗，已保留輸入內容', 3500);
+      return;
+    }
+
+    state.pending = nextPending;
+    applyWordUpdateInMemory(editedWord);
+    state.dueQueue = state.dueQueue.map((w) => (w.id === editedWord.id ? editedWord : w));
+    if (mode === 'github' && Object.prototype.hasOwnProperty.call(state.undoGuards, editedWord.id)) {
+      delete state.undoGuards[editedWord.id];
+      saveUndoGuards(state.undoGuards);
+    }
+    saveCachedWords(state.words, mode);
+    updateSyncIndicator();
+
+    returnToCardBack();
+    showToast(`已更新「${editedWord.word}」`);
+
+    if (mode === 'github') {
+      syncNow({ silent: true, queueIfBusy: true });
+    }
+  } finally {
+    state.isSavingWord = false;
+    if (el['word-form-save-btn']) el['word-form-save-btn'].disabled = false;
+  }
 }
 
 function speakWithButtonFeedback(text, buttonEl) {
@@ -805,7 +1388,9 @@ function renderIntervalsSettings() {
       if (Number.isInteger(val) && val >= 1) {
         state.settings.intervals[lv] = val;
         state.settings = saveSettings(state.settings);
-        if (state.dueQueue.length > 0) renderCurrentCard(false);
+        if (getActiveViewId() === 'review-view' && state.dueQueue.length > 0) {
+          updateDecisionHints(state.dueQueue[0]);
+        }
       } else {
         input.value = String(state.settings.intervals[lv]);
       }
@@ -842,6 +1427,8 @@ function bindSwipeGestures() {
 
   el.flashcard.addEventListener('touchstart', (e) => {
     if (e.touches.length !== 1 || state.isAnimating) return;
+    if (Date.now() < state.reviewInputGuardUntil) return;
+    if (e.target && typeof e.target.closest === 'function' && e.target.closest('button')) return;
     startX = e.touches[0].clientX;
     startY = e.touches[0].clientY;
     tracking = true;
@@ -919,7 +1506,7 @@ function bindEvents() {
     loadDemoSamples();
   });
 
-  // 卡片翻面與發音
+  // 卡片翻面、發音與編輯
   el.flashcard.addEventListener('click', (e) => {
     if (e.target.closest('button')) return;
     const selection = window.getSelection?.().toString();
@@ -952,6 +1539,58 @@ function bindEvents() {
     if (word && word.example) speakWithButtonFeedback(word.example, el['back-speak-example-btn']);
   });
 
+  if (el['back-edit-btn']) {
+    el['back-edit-btn'].addEventListener('click', (e) => {
+      e.stopPropagation();
+      openEditView();
+    });
+  }
+
+  // 底部導覽列（今日 / 新增）
+  if (el['nav-today-btn']) {
+    el['nav-today-btn'].addEventListener('click', () => openTodayView());
+  }
+  if (el['nav-add-btn']) {
+    el['nav-add-btn'].addEventListener('click', () => openAddView());
+  }
+
+  // 新增／編輯共用表單
+  if (el['word-form']) {
+    el['word-form'].addEventListener('submit', handleWordFormSubmit);
+  }
+  if (el['word-form-more-toggle']) {
+    el['word-form-more-toggle'].addEventListener('click', () => {
+      const isExpanded = el['word-form-more-toggle'].getAttribute('aria-expanded') === 'true';
+      setMoreFieldsExpanded(!isExpanded);
+      if (state.wordFormMode === 'add') {
+        syncAddDraftFromDom();
+      }
+    });
+  }
+  for (const fieldId of [
+    'word-form-word', 'word-form-meaning', 'word-form-example',
+    'word-form-similar', 'word-form-note', 'word-form-detail',
+  ]) {
+    if (el[fieldId]) {
+      el[fieldId].addEventListener('input', () => {
+        clearWordFormError();
+        hideDiscardBanner();
+        if (state.wordFormMode === 'add') {
+          syncAddDraftFromDom();
+        }
+      });
+    }
+  }
+  if (el['word-form-cancel-btn']) {
+    el['word-form-cancel-btn'].addEventListener('click', () => handleWordFormCancel());
+  }
+  if (el['word-form-discard-stay-btn']) {
+    el['word-form-discard-stay-btn'].addEventListener('click', () => hideDiscardBanner());
+  }
+  if (el['word-form-discard-confirm-btn']) {
+    el['word-form-discard-confirm-btn'].addEventListener('click', () => handleConfirmDiscard());
+  }
+
   // 記得 / 忘了 / 復原
   el['remember-btn'].addEventListener('click', () => handleDecision('remember'));
   el['forgot-btn'].addEventListener('click', () => handleDecision('forgot'));
@@ -968,7 +1607,13 @@ function bindEvents() {
       return;
     }
     const ok = await syncNow({ silent: false });
-    if (ok && getCurrentMode() === 'github') rebuildQueueFromWords();
+    if (ok && getCurrentMode() === 'github') {
+      if (getActiveViewId() === 'word-form-view') {
+        state.needsQueueRebuildOnToday = true;
+      } else {
+        rebuildQueueFromWords();
+      }
+    }
   });
 
   // 頂部同步與設定
@@ -1006,7 +1651,11 @@ function bindEvents() {
   el['settings-sync-now-btn'].addEventListener('click', async () => {
     const ok = await syncNow({ silent: false });
     if (ok && state.meta.mode === 'github') {
-      rebuildQueueFromWords();
+      if (getActiveViewId() === 'word-form-view') {
+        state.needsQueueRebuildOnToday = true;
+      } else {
+        rebuildQueueFromWords();
+      }
     }
   });
 
@@ -1019,6 +1668,12 @@ function bindEvents() {
     clearToken();
     state.meta.mode = 'github';
     saveMeta(state.meta);
+    state.words = [];
+    state.dueQueue = [];
+    state.sessionTotal = 0;
+    state.sessionReviewed = 0;
+    state.editingWordId = null;
+    state.editingOriginalSnapshot = null;
     closeSettings();
     updateSyncIndicator();
     showView('setup-view');
@@ -1050,7 +1705,9 @@ function bindEvents() {
     state.settings.intervals = { ...DEFAULT_INTERVALS };
     state.settings = saveSettings(state.settings);
     renderIntervalsSettings();
-    if (state.dueQueue.length > 0) renderCurrentCard(false);
+    if (getActiveViewId() === 'review-view' && state.dueQueue.length > 0) {
+      updateDecisionHints(state.dueQueue[0]);
+    }
     showToast('已重設為預設間隔');
   });
 
@@ -1096,6 +1753,12 @@ function bindEvents() {
   window.addEventListener('pagehide', () => {
     if (getCurrentMode() === 'github' && getPendingCount() > 0) {
       syncNow({ silent: true });
+    }
+  });
+
+  window.addEventListener('online', () => {
+    if (getCurrentMode() === 'github' && getToken() && getPendingCount() > 0) {
+      syncNow({ silent: true, queueIfBusy: true });
     }
   });
 

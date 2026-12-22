@@ -121,7 +121,10 @@
                   </div>
                   <div id="back-pos" class="pos-list pos-list-sm"></div>
                 </div>
-                <span id="back-level" class="level-pill">Lv. 2</span>
+                <div class="back-header-actions">
+                  <button id="back-edit-btn" class="edit-pill-btn" type="button" aria-label="編輯單字">編輯</button>
+                  <span id="back-level" class="level-pill">Lv. 2</span>
+                </div>
               </div>
 
               <div class="back-scroll">
@@ -197,7 +200,109 @@
           <button id="done-sync-btn" class="btn-primary" type="button">立即同步並重新檢查</button>
         </div>
       </section>
+
+      <!-- 5. 新增／編輯單字畫面（共用表單） -->
+      <section id="word-form-view" class="panel-card word-form-view hidden" aria-labelledby="word-form-title">
+        <div class="word-form-header">
+          <h1 id="word-form-title" class="word-form-title">新增單字</h1>
+          <span id="word-form-subtitle" class="word-form-subtitle">隔天開始複習</span>
+        </div>
+
+        <form id="word-form" class="word-form" novalidate>
+          <div class="form-field">
+            <label class="field-label" for="word-form-word">單字（必填）</label>
+            <input
+              id="word-form-word"
+              class="text-input"
+              type="text"
+              autocomplete="off"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+              placeholder="輸入英文單字或片語"
+              required
+            >
+          </div>
+
+          <div id="word-form-error" class="form-alert hidden" role="alert"></div>
+
+          <button
+            id="word-form-more-toggle"
+            class="more-fields-toggle"
+            type="button"
+            aria-expanded="false"
+            aria-controls="word-form-more-fields"
+          >
+            <span id="word-form-more-toggle-text">更多欄位（選填）</span>
+            <span class="more-fields-chevron" aria-hidden="true">▾</span>
+          </button>
+
+          <div id="word-form-more-fields" class="more-fields hidden">
+            <div class="form-field">
+              <span class="field-label">詞性（可複選）</span>
+              <div id="word-form-pos-group" class="pos-selector" role="group" aria-label="詞性"></div>
+            </div>
+
+            <div class="form-field">
+              <label class="field-label" for="word-form-meaning">解釋</label>
+              <textarea id="word-form-meaning" class="text-area" rows="2" placeholder="中文意思（可換行）"></textarea>
+            </div>
+
+            <div class="form-field">
+              <label class="field-label" for="word-form-example">例句</label>
+              <textarea id="word-form-example" class="text-area" rows="3" placeholder="英文例句（多句可換行）"></textarea>
+            </div>
+
+            <div class="form-field">
+              <label class="field-label" for="word-form-similar">易混淆單字／相似詞</label>
+              <textarea id="word-form-similar" class="text-area" rows="2" placeholder="例如：subsidy ↔ grant / allowance"></textarea>
+            </div>
+
+            <div class="form-field">
+              <label class="field-label" for="word-form-note">備註說明</label>
+              <textarea id="word-form-note" class="text-area" rows="2" placeholder="自己的理解或記憶方式"></textarea>
+            </div>
+
+            <div id="word-form-detail-group" class="form-field hidden">
+              <label class="field-label" for="word-form-detail">延伸說明（Markdown）</label>
+              <textarea id="word-form-detail" class="text-area" rows="4" placeholder="對照表、拆解或延伸筆記"></textarea>
+            </div>
+          </div>
+
+          <div id="word-form-discard-banner" class="discard-banner hidden" role="alert">
+            <p class="discard-banner-text">有尚未儲存的修改，確定要放棄嗎？</p>
+            <div class="discard-banner-actions">
+              <button id="word-form-discard-stay-btn" class="btn-secondary btn-sm" type="button">繼續編輯</button>
+              <button id="word-form-discard-confirm-btn" class="btn-danger-ghost btn-sm" type="button">放棄修改</button>
+            </div>
+          </div>
+
+          <div class="word-form-actions">
+            <button id="word-form-cancel-btn" class="btn-secondary hidden" type="button">取消</button>
+            <button id="word-form-save-btn" class="btn-primary" type="submit">儲存</button>
+          </div>
+        </form>
+      </section>
     </main>
+
+    <!-- 底部導覽列 -->
+    <nav id="bottom-nav" class="bottom-nav hidden" aria-label="主要導覽">
+      <button id="nav-today-btn" class="nav-btn active" type="button" aria-current="page">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="3"></rect>
+          <line x1="7" y1="9" x2="17" y2="9"></line>
+          <line x1="7" y1="13" x2="13" y2="13"></line>
+        </svg>
+        <span>今日</span>
+      </button>
+      <button id="nav-add-btn" class="nav-btn" type="button">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="12" y1="5" x2="12" y2="19"></line>
+          <line x1="5" y1="12" x2="19" y2="12"></line>
+        </svg>
+        <span>新增</span>
+      </button>
+    </nav>
   </div>
 
   <!-- 設定抽屜／視窗 -->
