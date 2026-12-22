@@ -98,7 +98,7 @@ textarea {
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  padding: max(12px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  padding: max(10px, env(safe-area-inset-top)) 16px max(10px, env(safe-area-inset-bottom));
 }
 
 /* 頂部列 */
@@ -434,19 +434,22 @@ textarea {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 14px;
+  gap: 10px;
+  min-height: 0;
 }
 
 .card-stage {
   flex: 1;
   display: flex;
   align-items: stretch;
-  min-height: 360px;
-  max-height: calc(100dvh - 235px);
+  min-height: 200px;
+  max-height: calc(100dvh - 268px - max(10px, env(safe-area-inset-top)) - max(10px, env(safe-area-inset-bottom)));
 }
 
 .flashcard {
   width: 100%;
+  min-height: 0;
+  max-height: 100%;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
@@ -664,6 +667,7 @@ textarea {
 
 .back-scroll {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding-top: 14px;
   display: flex;
@@ -1079,4 +1083,231 @@ textarea {
   padding: 6px 8px;
   font-size: 1rem;
   font-weight: 600;
+}
+
+/* 卡片背面編輯按鈕 */
+.back-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.edit-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform var(--anim-duration) ease, background var(--anim-duration) ease;
+}
+
+.edit-pill-btn:active {
+  transform: scale(0.95);
+}
+
+/* 新增／編輯共用表單 */
+.word-form-view {
+  width: 100%;
+  padding: 22px 20px;
+  align-self: stretch;
+}
+
+.word-form-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.word-form-title {
+  margin: 0;
+  font-size: 1.3rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.word-form-subtitle {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.word-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.text-area {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 1rem;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+
+.text-area:focus {
+  border-color: var(--accent);
+}
+
+.form-alert {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(220, 38, 38, 0.08);
+  border: 1px solid rgba(220, 38, 38, 0.25);
+  color: var(--danger);
+  font-size: 0.88rem;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.more-fields-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  border: 1px dashed var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.more-fields-chevron {
+  transition: transform var(--anim-duration) ease;
+}
+
+.more-fields-toggle[aria-expanded="true"] .more-fields-chevron {
+  transform: rotate(180deg);
+}
+
+.more-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pos-selector {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pos-option-btn {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--anim-duration) ease, color var(--anim-duration) ease, border-color var(--anim-duration) ease;
+}
+
+.pos-option-btn[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+
+.discard-banner {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.discard-banner-text {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.discard-banner-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.word-form-actions {
+  display: flex;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.word-form-actions > button {
+  flex: 1;
+}
+
+/* 底部導覽列（佔用版面空間，不覆蓋按鈕） */
+.bottom-nav {
+  margin-top: 10px;
+  padding: 4px;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.nav-btn {
+  min-height: 48px;
+  min-width: 44px;
+  border: none;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 0.92rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background var(--anim-duration) ease, color var(--anim-duration) ease;
+}
+
+.nav-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.nav-btn:active {
+  transform: scale(0.97);
 }

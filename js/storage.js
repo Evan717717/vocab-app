@@ -10,8 +10,10 @@ const KEYS = {
   WORDS: 'vocab_app_v1_words',
   PENDING: 'vocab_app_v1_pending',
   UNDO_GUARDS: 'vocab_app_v1_undo_guards',
+  ADD_DRAFT: 'vocab_app_v1_add_draft',
   DEMO_WORDS: 'vocab_app_v1_demo_words',
   DEMO_PENDING: 'vocab_app_v1_demo_pending',
+  DEMO_ADD_DRAFT: 'vocab_app_v1_demo_add_draft',
   SETTINGS: 'vocab_app_v1_settings',
   META: 'vocab_app_v1_meta',
 };
@@ -22,6 +24,10 @@ function getWordsKey(mode = 'github') {
 
 function getPendingKey(mode = 'github') {
   return mode === 'demo' ? KEYS.DEMO_PENDING : KEYS.PENDING;
+}
+
+function getAddDraftKey(mode = 'github') {
+  return mode === 'demo' ? KEYS.DEMO_ADD_DRAFT : KEYS.ADD_DRAFT;
 }
 
 export const DEFAULT_SETTINGS = Object.freeze({
@@ -168,4 +174,33 @@ export function loadMeta() {
 
 export function saveMeta(meta) {
   return safeSetJson(KEYS.META, meta || {});
+}
+
+export function loadAddDraft(mode = 'github') {
+  const saved = safeGetJson(getAddDraftKey(mode), null);
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) {
+    return null;
+  }
+  return {
+    word: typeof saved.word === 'string' ? saved.word : '',
+    pos: Array.isArray(saved.pos) ? saved.pos.filter((p) => typeof p === 'string') : [],
+    meaning: typeof saved.meaning === 'string' ? saved.meaning : '',
+    example: typeof saved.example === 'string' ? saved.example : '',
+    similar: typeof saved.similar === 'string' ? saved.similar : '',
+    note: typeof saved.note === 'string' ? saved.note : '',
+    moreExpanded: Boolean(saved.moreExpanded),
+  };
+}
+
+export function saveAddDraft(draft, mode = 'github') {
+  if (!draft || typeof draft !== 'object') return false;
+  return safeSetJson(getAddDraftKey(mode), draft);
+}
+
+export function clearAddDraft(mode = 'github') {
+  try {
+    localStorage.removeItem(getAddDraftKey(mode));
+  } catch {
+    // ignore
+  }
 }

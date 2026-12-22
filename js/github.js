@@ -214,7 +214,7 @@ export async function syncPendingToGitHub(token, pendingMap, options = {}) {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        message: `chore(review): sync ${syncedIds.length} reviewed word${syncedIds.length > 1 ? 's' : ''}`,
+        message: `chore(sync): sync ${syncedIds.length} word update${syncedIds.length > 1 ? 's' : ''}`,
         content: contentBase64,
         sha,
       }),
