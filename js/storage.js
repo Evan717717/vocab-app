@@ -9,9 +9,20 @@ const KEYS = {
   TOKEN: 'vocab_app_v1_token',
   WORDS: 'vocab_app_v1_words',
   PENDING: 'vocab_app_v1_pending',
+  UNDO_GUARDS: 'vocab_app_v1_undo_guards',
+  DEMO_WORDS: 'vocab_app_v1_demo_words',
+  DEMO_PENDING: 'vocab_app_v1_demo_pending',
   SETTINGS: 'vocab_app_v1_settings',
   META: 'vocab_app_v1_meta',
 };
+
+function getWordsKey(mode = 'github') {
+  return mode === 'demo' ? KEYS.DEMO_WORDS : KEYS.WORDS;
+}
+
+function getPendingKey(mode = 'github') {
+  return mode === 'demo' ? KEYS.DEMO_PENDING : KEYS.PENDING;
+}
 
 export const DEFAULT_SETTINGS = Object.freeze({
   accent: 'en-US',
@@ -70,36 +81,53 @@ export function clearToken() {
   }
 }
 
-export function loadCachedWords() {
-  const words = safeGetJson(KEYS.WORDS, null);
+export function loadCachedWords(mode = 'github') {
+  const words = safeGetJson(getWordsKey(mode), null);
   return Array.isArray(words) ? words : null;
 }
 
-export function saveCachedWords(words) {
+export function saveCachedWords(words, mode = 'github') {
   if (!Array.isArray(words)) return false;
-  return safeSetJson(KEYS.WORDS, words);
+  return safeSetJson(getWordsKey(mode), words);
 }
 
-export function clearCachedWords() {
+export function clearCachedWords(mode = 'github') {
   try {
-    localStorage.removeItem(KEYS.WORDS);
+    localStorage.removeItem(getWordsKey(mode));
   } catch {
     // ignore
   }
 }
 
-export function loadPendingChanges() {
-  const obj = safeGetJson(KEYS.PENDING, {});
+export function loadPendingChanges(mode = 'github') {
+  const obj = safeGetJson(getPendingKey(mode), {});
   return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
 }
 
-export function savePendingChanges(pendingObj) {
-  return safeSetJson(KEYS.PENDING, pendingObj || {});
+export function savePendingChanges(pendingObj, mode = 'github') {
+  return safeSetJson(getPendingKey(mode), pendingObj || {});
 }
 
-export function clearPendingChanges() {
+export function clearPendingChanges(mode = 'github') {
   try {
-    localStorage.removeItem(KEYS.PENDING);
+    localStorage.removeItem(getPendingKey(mode));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadUndoGuards() {
+  const obj = safeGetJson(KEYS.UNDO_GUARDS, {});
+  return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
+}
+
+export function saveUndoGuards(guardsObj) {
+  return safeSetJson(KEYS.UNDO_GUARDS, guardsObj || {});
+}
+
+export function clearUndoGuards() {
+  try {
+    localStorage.removeItem(KEYS.UNDO_GUARDS);
   } catch {
     // ignore
   }

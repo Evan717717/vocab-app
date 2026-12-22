@@ -129,26 +129,82 @@ export async function fetchWordsFromGitHub(token) {
 }
 
 /**
+ * 以與 vocab-data/words.json 一致的格式序列化（1 格縮排、檔尾不加換行）。
+ * @param {Array<object>} words
+ * @returns {string}
+ */
+export function formatWordsJson(words) {
+  return JSON.stringify(words, null, 1);
+}
+
+/**
  * 寫入前先讀遠端最新版，以 updatedAt 較新的為準合併，再合併成一次 commit 寫回。
+ * 若 pending 項目附帶 undoGuards，且遠端該字已被其他裝置更新（updatedAt 晚於復原基準），
+ * 則不覆蓋遠端並回報 conflictedUndoWords。
  * 若遇到 409 衝突自動重試一次。
  *
  * @param {string} token
  * @param {Record<string, object>} pendingMap
- * @returns {Promise<{ words: Array<object>, sha: string, syncedIds: string[] }>}
+ * @param {object} [options]
+ * @param {Record<string, string>} [options.undoGuards]
+ * @returns {Promise<{ words: Array<object>, sha: string, syncedIds: string[], skippedUndoIds: string[], conflictedUndoWords: Array<{ id: string, word: string }> }>}
  */
-export async function syncPendingToGitHub(token, pendingMap) {
+export async function syncPendingToGitHub(token, pendingMap, options = {}) {
   const snapshot = { ...(pendingMap || {}) };
-  const syncedIds = Object.keys(snapshot);
+  const undoGuards = options && options.undoGuards && typeof options.undoGuards === 'object'
+    ? { ...options.undoGuards }
+    : {};
+  const allPendingIds = Object.keys(snapshot);
 
-  if (syncedIds.length === 0) {
+  if (allPendingIds.length === 0) {
     const latest = await fetchWordsFromGitHub(token);
-    return { ...latest, syncedIds: [] };
+    return {
+      ...latest,
+      syncedIds: [],
+      skippedUndoIds: [],
+      conflictedUndoWords: [],
+    };
   }
 
   const attemptSync = async () => {
     const { words: remoteWords, sha } = await fetchWordsFromGitHub(token);
-    const mergedWords = mergeWords(remoteWords, snapshot);
-    const jsonStr = `${JSON.stringify(mergedWords, null, 2)}\n`;
+    const remoteById = new Map(remoteWords.map((w) => [w && w.id, w]));
+
+    const effectivePending = {};
+    const skippedUndoIds = [];
+    const conflictedUndoWords = [];
+
+    for (const [id, localWord] of Object.entries(snapshot)) {
+      const guardBaseIso = undoGuards[id];
+      if (guardBaseIso) {
+        const remoteWord = remoteById.get(id);
+        const remoteTs = remoteWord && remoteWord.updatedAt ? Date.parse(remoteWord.updatedAt) : NaN;
+        const guardTs = Date.parse(guardBaseIso);
+        if (remoteWord && !Number.isNaN(remoteTs) && !Number.isNaN(guardTs) && remoteTs > guardTs) {
+          skippedUndoIds.push(id);
+          conflictedUndoWords.push({
+            id,
+            word: remoteWord.word || (localWord && localWord.word) || id,
+          });
+          continue;
+        }
+      }
+      effectivePending[id] = localWord;
+    }
+
+    const syncedIds = Object.keys(effectivePending);
+    if (syncedIds.length === 0) {
+      return {
+        words: remoteWords,
+        sha,
+        syncedIds: [],
+        skippedUndoIds,
+        conflictedUndoWords,
+      };
+    }
+
+    const mergedWords = mergeWords(remoteWords, effectivePending);
+    const jsonStr = formatWordsJson(mergedWords);
     const contentBase64 = utf8ToBase64(jsonStr);
 
     const putRes = await fetch(`${API_BASE}/contents/${DATA_PATH}`, {
@@ -176,6 +232,8 @@ export async function syncPendingToGitHub(token, pendingMap) {
       words: mergedWords,
       sha: result.content ? result.content.sha : sha,
       syncedIds,
+      skippedUndoIds,
+      conflictedUndoWords,
     };
   };
 

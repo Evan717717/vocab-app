@@ -6,12 +6,14 @@ import {
   DEFAULT_INTERVALS,
   MAX_LEVEL,
   MIN_ACTIVE_LEVEL,
+  addDays,
   getDueWords,
   getTodayDateStr,
   mergeWords,
   reviewWord,
 } from './scheduler.js';
 import {
+  clearCachedWords,
   clearPendingChanges,
   clearToken,
   getToken,
@@ -19,11 +21,13 @@ import {
   loadMeta,
   loadPendingChanges,
   loadSettings,
+  loadUndoGuards,
   saveCachedWords,
   saveMeta,
   savePendingChanges,
   saveSettings,
   saveToken,
+  saveUndoGuards,
 } from './storage.js';
 import { fetchWordsFromGitHub, syncPendingToGitHub } from './github.js';
 import { renderMarkdown } from './markdown.js';
@@ -32,6 +36,7 @@ import { playCompleteSound, playForgotSound, playRememberSound } from './sound.j
 
 const BATCH_SYNC_THRESHOLD = 10;
 
+const initialMeta = loadMeta();
 const state = {
   words: [],
   dueQueue: [],
@@ -39,14 +44,41 @@ const state = {
   sessionReviewed: 0,
   isFlipped: false,
   isAnimating: false,
-  pending: loadPendingChanges(),
+  pending: loadPendingChanges(initialMeta.mode),
+  undoGuards: initialMeta.mode === 'github' ? loadUndoGuards() : {},
   settings: loadSettings(),
-  meta: loadMeta(),
-  undoStack: [], // 支援連續復原上一步
+  meta: initialMeta,
+  undoStacks: {
+    github: [],
+    demo: [],
+  },
+  inFlightPending: {},
   syncStatus: 'idle', // idle | synced | pending | syncing | error | demo
   isSyncing: false,
   todayStr: getTodayDateStr(),
 };
+
+function getCurrentMode() {
+  return state.meta.mode === 'demo' ? 'demo' : 'github';
+}
+
+function getUndoStack(mode = getCurrentMode()) {
+  return state.undoStacks[mode];
+}
+
+function getEffectiveTodayStr() {
+  const realToday = getTodayDateStr();
+  return getCurrentMode() === 'demo' && realToday < '2027-01-10'
+    ? '2027-01-10'
+    : realToday;
+}
+
+function createNewerIso(referenceIso) {
+  const nowMs = Date.now();
+  const refMs = referenceIso ? Date.parse(referenceIso) : NaN;
+  const targetMs = !Number.isNaN(refMs) && nowMs <= refMs ? refMs + 1 : nowMs;
+  return new Date(targetMs).toISOString();
+}
 
 const el = {};
 
@@ -149,13 +181,20 @@ function showView(viewId) {
   }
 }
 
-function updateStreakForToday() {
-  const today = state.todayStr;
+function getActiveViewId() {
+  for (const id of ['setup-view', 'loading-view', 'review-view', 'done-view']) {
+    if (el[id] && !el[id].classList.contains('hidden')) {
+      return id;
+    }
+  }
+  return 'setup-view';
+}
+
+function updateStreakForToday(todayStr = getEffectiveTodayStr()) {
+  const today = todayStr;
   if (state.meta.lastReviewDate === today) return;
 
-  const yesterdayDate = new Date();
-  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
-  const yesterdayStr = getTodayDateStr(yesterdayDate);
+  const yesterdayStr = addDays(today, -1);
 
   if (state.meta.lastReviewDate === yesterdayStr) {
     state.meta.streakCount = (state.meta.streakCount || 0) + 1;
@@ -203,7 +242,8 @@ function renderPosChips(container, posList) {
 }
 
 function updateUndoUI() {
-  const last = state.undoStack[state.undoStack.length - 1];
+  const stack = getUndoStack();
+  const last = stack[stack.length - 1];
   if (last) {
     el['undo-label'].textContent = `復原「${last.previousWord.word}」`;
     el['undo-btn'].classList.remove('hidden');
@@ -322,32 +362,44 @@ function handleDecision(outcome) {
   if (state.dueQueue.length === 0 || state.isAnimating) return;
   stopSpeaking();
 
+  const mode = getCurrentMode();
+  const todayStr = getEffectiveTodayStr();
+  state.todayStr = todayStr;
+
   const currentWord = state.dueQueue[0];
   const hadPendingBefore = Object.prototype.hasOwnProperty.call(state.pending, currentWord.id);
   const previousPendingEntry = hadPendingBefore ? { ...state.pending[currentWord.id] } : null;
 
-  const updatedWord = reviewWord(currentWord, outcome, state.todayStr, {
+  const updatedWord = reviewWord(currentWord, outcome, todayStr, {
     intervals: state.settings.intervals,
   });
 
   // 立即更新記憶體與本機儲存（AC-04 保證關閉重開不遺失）
   applyWordUpdateInMemory(updatedWord);
   state.pending[updatedWord.id] = updatedWord;
-  saveCachedWords(state.words);
-  savePendingChanges(state.pending);
+  if (mode === 'github' && Object.prototype.hasOwnProperty.call(state.undoGuards, updatedWord.id)) {
+    delete state.undoGuards[updatedWord.id];
+    saveUndoGuards(state.undoGuards);
+  }
+  saveCachedWords(state.words, mode);
+  savePendingChanges(state.pending, mode);
 
-  state.undoStack.push({
+  const stack = getUndoStack(mode);
+  stack.push({
     previousWord: { ...currentWord },
+    reviewedWord: { ...updatedWord },
     hadPendingBefore,
     previousPendingEntry,
+    synced: false,
+    inFlight: false,
   });
-  if (state.undoStack.length > 30) {
-    state.undoStack.shift();
+  if (stack.length > 30) {
+    stack.shift();
   }
 
   state.dueQueue.shift();
   state.sessionReviewed += 1;
-  updateStreakForToday();
+  updateStreakForToday(todayStr);
   updateSyncIndicator();
 
   if (outcome === 'remember') {
@@ -365,7 +417,7 @@ function handleDecision(outcome) {
     state.isAnimating = false;
     renderCurrentCard(true);
     // 每滿 10 張或今日全部複習完時自動批次同步
-    if (state.meta.mode === 'github' && (getPendingCount() >= BATCH_SYNC_THRESHOLD || finishedSession)) {
+    if (getCurrentMode() === 'github' && (getPendingCount() >= BATCH_SYNC_THRESHOLD || finishedSession)) {
       syncNow({ silent: true });
     }
   };
@@ -380,23 +432,61 @@ function handleDecision(outcome) {
 }
 
 function handleUndo() {
-  if (state.undoStack.length === 0 || state.isAnimating) return;
+  const mode = getCurrentMode();
+  const stack = getUndoStack(mode);
+  if (stack.length === 0 || state.isAnimating) return;
   stopSpeaking();
 
-  const entry = state.undoStack.pop();
+  const entry = stack.pop();
   const prev = entry.previousWord;
+  const reviewedUpdatedAt = entry.reviewedWord ? entry.reviewedWord.updatedAt : null;
 
-  applyWordUpdateInMemory(prev);
-  if (entry.hadPendingBefore && entry.previousPendingEntry) {
-    state.pending[prev.id] = entry.previousPendingEntry;
-  } else {
-    delete state.pending[prev.id];
+  // 若這個字在復原前已被另一台裝置更新（本機已同步到較新的遠端版本），不覆蓋並提示
+  if (mode === 'github' && reviewedUpdatedAt) {
+    const currentInMemory = state.words.find((w) => w.id === prev.id);
+    if (
+      currentInMemory
+      && currentInMemory.updatedAt
+      && Date.parse(currentInMemory.updatedAt) > Date.parse(reviewedUpdatedAt)
+    ) {
+      updateUndoUI();
+      updateSyncIndicator();
+      showToast(`「${prev.word}」已被其他裝置更新，未覆蓋遠端資料`, 4200);
+      return;
+    }
   }
 
-  saveCachedWords(state.words);
-  savePendingChanges(state.pending);
+  const wasInFlight = Boolean(
+    mode === 'github'
+    && (entry.inFlight || (state.inFlightPending[prev.id] && state.inFlightPending[prev.id].updatedAt === reviewedUpdatedAt)),
+  );
+  const needsRemoteWriteback = mode === 'github' && (entry.synced || wasInFlight);
 
-  state.dueQueue.unshift(prev);
+  let restoredWord = prev;
+  if (needsRemoteWriteback) {
+    restoredWord = {
+      ...prev,
+      updatedAt: createNewerIso(reviewedUpdatedAt),
+    };
+    applyWordUpdateInMemory(restoredWord);
+    state.pending[prev.id] = restoredWord;
+    if (reviewedUpdatedAt) {
+      state.undoGuards[prev.id] = reviewedUpdatedAt;
+      saveUndoGuards(state.undoGuards);
+    }
+  } else {
+    applyWordUpdateInMemory(prev);
+    if (entry.hadPendingBefore && entry.previousPendingEntry) {
+      state.pending[prev.id] = entry.previousPendingEntry;
+    } else {
+      delete state.pending[prev.id];
+    }
+  }
+
+  saveCachedWords(state.words, mode);
+  savePendingChanges(state.pending, mode);
+
+  state.dueQueue.unshift(restoredWord);
   state.sessionReviewed = Math.max(0, state.sessionReviewed - 1);
 
   updateSyncIndicator();
@@ -405,18 +495,42 @@ function handleUndo() {
 }
 
 function rebuildQueueFromWords() {
-  const realToday = getTodayDateStr();
-  state.todayStr = state.meta.mode === 'demo' && realToday < '2027-01-10'
-    ? '2027-01-10'
-    : realToday;
+  state.todayStr = getEffectiveTodayStr();
   state.dueQueue = getDueWords(state.words, state.todayStr);
   state.sessionTotal = state.dueQueue.length;
   state.sessionReviewed = 0;
   renderCurrentCard(true);
 }
 
+function refreshDueQueueAfterSync() {
+  state.todayStr = getEffectiveTodayStr();
+  const prevCurrent = state.dueQueue[0] || null;
+  const prevQueueLen = state.dueQueue.length;
+
+  state.dueQueue = getDueWords(state.words, state.todayStr);
+  const nextCurrent = state.dueQueue[0] || null;
+
+  const activeView = getActiveViewId();
+  if (activeView !== 'review-view' && activeView !== 'done-view') {
+    return;
+  }
+
+  const becameEmpty = prevQueueLen > 0 && state.dueQueue.length === 0;
+  const becameNonEmpty = prevQueueLen === 0 && state.dueQueue.length > 0;
+  const currentChanged = !prevCurrent || !nextCurrent
+    || prevCurrent.id !== nextCurrent.id
+    || JSON.stringify(prevCurrent) !== JSON.stringify(nextCurrent);
+
+  if (becameEmpty || becameNonEmpty || currentChanged) {
+    renderCurrentCard(false);
+  } else {
+    renderTopbar();
+    updateUndoUI();
+  }
+}
+
 async function syncNow({ silent = false } = {}) {
-  if (state.meta.mode === 'demo') {
+  if (getCurrentMode() === 'demo') {
     if (!silent) showToast('目前為範例模式，不會寫回 GitHub');
     updateSyncIndicator();
     return true;
@@ -432,33 +546,71 @@ async function syncNow({ silent = false } = {}) {
   state.isSyncing = true;
   updateSyncIndicator('syncing', '同步中…');
 
-  try {
-    const pendingSnapshot = { ...state.pending };
-    const { words: mergedWords, syncedIds } = await syncPendingToGitHub(token, pendingSnapshot);
+  const pendingSnapshot = { ...state.pending };
+  const undoGuardsSnapshot = { ...state.undoGuards };
+  state.inFlightPending = pendingSnapshot;
 
-    // 只移除這次成功寫回且期間未被再次修改的 pending 項目
-    for (const id of syncedIds) {
-      if (state.pending[id] && state.pending[id].updatedAt === pendingSnapshot[id].updatedAt) {
-        delete state.pending[id];
+  for (const item of state.undoStacks.github) {
+    const id = item.reviewedWord && item.reviewedWord.id;
+    if (id && pendingSnapshot[id] && pendingSnapshot[id].updatedAt === item.reviewedWord.updatedAt) {
+      item.inFlight = true;
+    }
+  }
+
+  try {
+    const {
+      words: mergedWords,
+      syncedIds,
+      skippedUndoIds = [],
+      conflictedUndoWords = [],
+    } = await syncPendingToGitHub(token, pendingSnapshot, { undoGuards: undoGuardsSnapshot });
+
+    state.inFlightPending = {};
+
+    const syncedIdSet = new Set(syncedIds);
+    for (const item of state.undoStacks.github) {
+      const id = item.reviewedWord && item.reviewedWord.id;
+      if (id && pendingSnapshot[id] && pendingSnapshot[id].updatedAt === item.reviewedWord.updatedAt) {
+        item.inFlight = false;
+        if (syncedIdSet.has(id)) {
+          item.synced = true;
+        }
       }
     }
-    savePendingChanges(state.pending);
 
-    // 若同步期間使用者又複習了新卡，再合併一次本機最新 pending
+    // 只移除這次成功寫回（或因他機已更新而略過復原）且期間未被再次修改的 pending 項目
+    for (const id of [...syncedIds, ...skippedUndoIds]) {
+      if (state.pending[id] && pendingSnapshot[id] && state.pending[id].updatedAt === pendingSnapshot[id].updatedAt) {
+        delete state.pending[id];
+        delete state.undoGuards[id];
+      }
+    }
+    savePendingChanges(state.pending, 'github');
+    saveUndoGuards(state.undoGuards);
+
+    // 若同步期間使用者又複習了新卡或復原，再合併一次本機最新 pending
     state.words = mergeWords(mergedWords, state.pending);
-    saveCachedWords(state.words);
+    saveCachedWords(state.words, 'github');
 
     state.meta.lastSyncAt = new Date().toISOString();
     saveMeta(state.meta);
 
     state.isSyncing = false;
     updateSyncIndicator();
+    refreshDueQueueAfterSync();
 
-    if (!silent) {
+    if (conflictedUndoWords.length > 0) {
+      const names = conflictedUndoWords.map((c) => `「${c.word}」`).join('、');
+      showToast(`${names}已被其他裝置更新，未覆蓋遠端資料`, 4200);
+    } else if (!silent) {
       showToast(syncedIds.length > 0 ? `已同步 ${syncedIds.length} 筆複習結果` : '已與 GitHub 保持最新');
     }
     return true;
   } catch (err) {
+    state.inFlightPending = {};
+    for (const item of state.undoStacks.github) {
+      item.inFlight = false;
+    }
     state.isSyncing = false;
     updateSyncIndicator('error', '同步失敗');
     if (!silent) {
@@ -468,41 +620,66 @@ async function syncNow({ silent = false } = {}) {
   }
 }
 
-async function loadFromGitHub(token, { isInitialSetup = false } = {}) {
+async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSuccess = false } = {}) {
   showView('loading-view');
   el['loading-text'].textContent = '正在從 GitHub 讀取單字庫…';
   updateSyncIndicator('syncing', '讀取中…');
 
   try {
-    // 若本機已有尚未同步的複習紀錄，先合併寫回再顯示
-    const hasPending = getPendingCount() > 0;
+    // 一律讀取 GitHub 專屬的待同步佇列與復原保護，避免混入範例模式資料
+    const githubPending = loadPendingChanges('github');
+    const githubUndoGuards = loadUndoGuards();
+    const pendingSnapshot = { ...githubPending };
+    const hasPending = Object.keys(pendingSnapshot).length > 0;
     let words;
+    let conflictedUndoWords = [];
+
     if (hasPending) {
-      const result = await syncPendingToGitHub(token, state.pending);
-      words = result.words;
-      clearPendingChanges();
-      state.pending = {};
+      const result = await syncPendingToGitHub(token, pendingSnapshot, { undoGuards: githubUndoGuards });
+      const resolvedIds = [...(result.syncedIds || []), ...(result.skippedUndoIds || [])];
+      for (const id of resolvedIds) {
+        if (githubPending[id] && pendingSnapshot[id] && githubPending[id].updatedAt === pendingSnapshot[id].updatedAt) {
+          delete githubPending[id];
+          delete githubUndoGuards[id];
+        }
+      }
+      savePendingChanges(githubPending, 'github');
+      saveUndoGuards(githubUndoGuards);
+      words = mergeWords(result.words, githubPending);
+      conflictedUndoWords = result.conflictedUndoWords || [];
     } else {
       const result = await fetchWordsFromGitHub(token);
       words = result.words;
     }
 
+    if (commitTokenOnSuccess) {
+      saveToken(token);
+    }
+    state.pending = githubPending;
+    state.undoGuards = githubUndoGuards;
     state.words = words;
     state.meta.mode = 'github';
     state.meta.lastSyncAt = new Date().toISOString();
-    saveCachedWords(words);
+    saveCachedWords(words, 'github');
     saveMeta(state.meta);
 
     updateSyncIndicator();
     rebuildQueueFromWords();
-    if (isInitialSetup) {
+
+    if (conflictedUndoWords.length > 0) {
+      const names = conflictedUndoWords.map((c) => `「${c.word}」`).join('、');
+      showToast(`${names}已被其他裝置更新，未覆蓋遠端資料`, 4200);
+    } else if (isInitialSetup) {
       showToast(`連線成功，已載入 ${words.length} 筆單字`);
     }
     return true;
   } catch (err) {
-    const cached = loadCachedWords();
+    const cached = loadCachedWords('github');
     if (!isInitialSetup && cached && cached.length > 0) {
       // 離線或暫時失敗時，仍可用本機快取 + 待同步資料繼續複習
+      state.pending = loadPendingChanges('github');
+      state.undoGuards = loadUndoGuards();
+      state.meta.mode = 'github';
       state.words = mergeWords(cached, state.pending);
       updateSyncIndicator('error', '離線快取');
       rebuildQueueFromWords();
@@ -524,12 +701,13 @@ async function loadDemoSamples() {
     state.meta.mode = 'demo';
     saveMeta(state.meta);
 
-    // 若本機在範例模式已有未清除的進度，保留本機進度（驗證 AC-04 關閉重開）
-    const cached = loadCachedWords();
+    // 範例模式使用完全獨立的快取與待同步佇列，不碰 GitHub 真實資料
+    state.pending = loadPendingChanges('demo');
+    const cached = loadCachedWords('demo');
     const isSameDemo = cached && cached.length === sampleWords.length
       && cached.every((w) => String(w.id || '').startsWith('sample'));
     state.words = isSameDemo ? mergeWords(cached, state.pending) : mergeWords(sampleWords, state.pending);
-    saveCachedWords(state.words);
+    saveCachedWords(state.words, 'demo');
 
     updateSyncIndicator();
     rebuildQueueFromWords();
@@ -538,6 +716,22 @@ async function loadDemoSamples() {
     showView('setup-view');
     showToast(err.message || '載入範例資料失敗', 3500);
   }
+}
+
+async function handleReturnToForeground() {
+  const currentToday = getEffectiveTodayStr();
+  if (currentToday === state.todayStr) return;
+
+  const activeView = getActiveViewId();
+  state.todayStr = currentToday;
+  if (activeView === 'setup-view' || activeView === 'loading-view') {
+    return;
+  }
+
+  if (getCurrentMode() === 'github' && getToken()) {
+    await syncNow({ silent: true });
+  }
+  rebuildQueueFromWords();
 }
 
 function speakWithButtonFeedback(text, buttonEl) {
@@ -673,13 +867,10 @@ function bindEvents() {
     el['setup-submit-btn'].disabled = true;
 
     try {
-      saveToken(token);
-      state.meta.mode = 'github';
-      saveMeta(state.meta);
-      await loadFromGitHub(token, { isInitialSetup: true });
+      await loadFromGitHub(token, { isInitialSetup: true, commitTokenOnSuccess: true });
     } catch (err) {
-      clearToken();
       showView('setup-view');
+      updateSyncIndicator();
       el['setup-error'].textContent = err.message || '無法連線到 GitHub，請確認權杖是否正確。';
       el['setup-error'].classList.remove('hidden');
     } finally {
@@ -731,10 +922,11 @@ function bindEvents() {
   el['done-undo-btn'].addEventListener('click', () => handleUndo());
 
   el['done-sync-btn'].addEventListener('click', async () => {
-    if (state.meta.mode === 'demo') {
-      clearPendingChanges();
+    if (getCurrentMode() === 'demo') {
+      clearPendingChanges('demo');
+      clearCachedWords('demo');
       state.pending = {};
-      localStorage.removeItem('vocab_app_v1_words');
+      state.undoStacks.demo = [];
       await loadDemoSamples();
       return;
     }
@@ -763,14 +955,14 @@ function bindEvents() {
       showToast('請先輸入 GitHub 權杖');
       return;
     }
-    saveToken(token);
-    state.meta.mode = 'github';
-    saveMeta(state.meta);
+    const previousView = getActiveViewId();
     closeSettings();
     try {
-      await loadFromGitHub(token, { isInitialSetup: true });
+      await loadFromGitHub(token, { isInitialSetup: true, commitTokenOnSuccess: true });
     } catch (err) {
-      showToast(err.message || '連線失敗', 4000);
+      showView(previousView);
+      updateSyncIndicator();
+      showToast(err.message || '連線失敗，已保留原權杖', 4000);
     }
   });
 
@@ -851,15 +1043,21 @@ function bindEvents() {
     }
   });
 
-  // 離開畫面時自動將待同步結果寫回 GitHub
+  // 離開畫面時自動將待同步結果寫回 GitHub；回到前景若日期已變，先同步再重建今日清單
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden' && state.meta.mode === 'github' && getPendingCount() > 0) {
+    if (document.visibilityState === 'hidden' && getCurrentMode() === 'github' && getPendingCount() > 0) {
       syncNow({ silent: true });
+    } else if (document.visibilityState === 'visible') {
+      handleReturnToForeground();
     }
   });
 
+  window.addEventListener('pageshow', () => {
+    handleReturnToForeground();
+  });
+
   window.addEventListener('pagehide', () => {
-    if (state.meta.mode === 'github' && getPendingCount() > 0) {
+    if (getCurrentMode() === 'github' && getPendingCount() > 0) {
       syncNow({ silent: true });
     }
   });
