@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>單字記憶曲線｜今日複習</title>
+  <meta name="description" content="每天打開手機就能一張一張複習今天該背的單字，記得就升級、忘了就重來。">
+  <meta name="theme-color" content="#0F766E">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="單字複習">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- 頂部列 -->
+    <header class="topbar">
+      <div class="topbar-row">
+        <div class="topbar-left">
+          <span id="remaining-badge" class="remaining-badge" aria-live="polite">載入中…</span>
+          <span id="streak-badge" class="streak-badge hidden" title="連續複習天數"></span>
+        </div>
+        <div class="topbar-right">
+          <button id="sync-status-btn" class="sync-pill" type="button" title="點擊立即同步">
+            <span class="sync-dot" aria-hidden="true"></span>
+            <span id="sync-status-text">未連線</span>
+          </button>
+          <button id="settings-open-btn" class="icon-btn" type="button" aria-label="開啟設定" title="設定">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-track">
+        <div id="progress-fill" class="progress-fill"></div>
+      </div>
+    </header>
+
+    <!-- 錯誤 / 提示橫幅 -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- 主內容區 -->
+    <main class="main-stage">
+      <!-- 1. 初次設定畫面 -->
+      <section id="setup-view" class="panel-card hidden" aria-labelledby="setup-title">
+        <div class="setup-badge">首次設定</div>
+        <h1 id="setup-title" class="setup-title">連線你的單字庫</h1>
+        <p class="setup-desc">
+          輸入只能讀寫 <code>Evan717717/vocab-data</code> 的 GitHub fine-grained 權杖。權杖只會保存在這台裝置的瀏覽器本機，不會上傳到任何其他地方。
+        </p>
+        <form id="setup-form" class="setup-form">
+          <label class="field-label" for="setup-token-input">GitHub 權杖</label>
+          <div class="token-input-wrap">
+            <input
+              id="setup-token-input"
+              class="text-input"
+              type="password"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              placeholder="github_pat_..."
+              required
+            >
+            <button id="setup-toggle-token" class="ghost-inline-btn" type="button" aria-label="顯示或隱藏權杖">顯示</button>
+          </div>
+          <p id="setup-error" class="error-text hidden" role="alert"></p>
+          <button id="setup-submit-btn" class="btn-primary" type="submit">連線並讀取單字</button>
+        </form>
+        <div class="setup-divider"><span>或</span></div>
+        <button id="setup-demo-btn" class="btn-secondary" type="button">使用範例資料試用（3 筆，不同步 GitHub）</button>
+      </section>
+
+      <!-- 2. 載入畫面 -->
+      <section id="loading-view" class="state-view hidden" aria-live="polite">
+        <div class="spinner" aria-hidden="true"></div>
+        <p id="loading-text" class="state-desc">正在讀取今日單字…</p>
+      </section>
+
+      <!-- 3. 複習卡片畫面 -->
+      <section id="review-view" class="review-view hidden" aria-label="單字複習區">
+        <div class="card-stage">
+          <article id="flashcard" class="flashcard" tabindex="0" role="button" aria-label="單字卡片，點一下翻面">
+            <!-- 正面 -->
+            <div id="card-front" class="card-face card-front">
+              <div class="card-meta">
+                <span id="front-level" class="level-pill">Lv. 2</span>
+                <span id="front-due" class="due-hint"></span>
+              </div>
+              <div class="front-center">
+                <h1 id="front-word" class="word-display"></h1>
+                <div id="front-pos" class="pos-list"></div>
+                <button id="front-speak-btn" class="speak-btn speak-btn-lg" type="button" aria-label="唸出單字">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                    <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                  </svg>
+                  <span>發音</span>
+                </button>
+              </div>
+              <div class="flip-hint">點一下翻面查看解釋</div>
+            </div>
+
+            <!-- 背面 -->
+            <div id="card-back" class="card-face card-back hidden">
+              <div class="back-header">
+                <div class="back-word-group">
+                  <div class="back-word-line">
+                    <h2 id="back-word" class="back-word"></h2>
+                    <button id="back-speak-word-btn" class="speak-icon-btn" type="button" aria-label="唸出單字" title="唸出單字">
+                      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                      </svg>
+                    </button>
+                  </div>
+                  <div id="back-pos" class="pos-list pos-list-sm"></div>
+                </div>
+                <span id="back-level" class="level-pill">Lv. 2</span>
+              </div>
+
+              <div class="back-scroll">
+                <div class="back-section">
+                  <div class="section-label">解釋</div>
+                  <p id="back-meaning" class="meaning-text"></p>
+                </div>
+
+                <div id="back-example-section" class="back-section hidden">
+                  <div class="section-header-row">
+                    <span class="section-label">例句</span>
+                    <button id="back-speak-example-btn" class="speak-pill-btn" type="button" aria-label="唸出例句">
+                      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                      </svg>
+                      <span>唸例句</span>
+                    </button>
+                  </div>
+                  <div id="back-example" class="example-text"></div>
+                </div>
+
+                <div id="back-similar-section" class="back-section hidden">
+                  <div class="section-label">易混淆／相似詞</div>
+                  <p id="back-similar" class="similar-text"></p>
+                </div>
+
+                <div id="back-note-section" class="back-section hidden">
+                  <div class="section-label">備註說明</div>
+                  <div id="back-note" class="markdown-body"></div>
+                </div>
+
+                <div id="back-detail-section" class="back-section hidden">
+                  <div class="section-label">延伸說明</div>
+                  <div id="back-detail" class="markdown-body"></div>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <!-- 底部單手操作區 -->
+        <div class="action-dock">
+          <div class="undo-bar">
+            <button id="undo-btn" class="undo-btn hidden" type="button">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="9 14 4 9 9 4"></polyline>
+                <path d="M20 20v-7a4 4 0 0 0-4-4H4"></path>
+              </svg>
+              <span id="undo-label">復原上一步</span>
+            </button>
+          </div>
+          <div class="decision-row">
+            <button id="forgot-btn" class="action-btn btn-forgot" type="button">
+              <span class="action-title">忘了</span>
+              <span id="forgot-hint" class="action-sub">回 Lv.2・明天</span>
+            </button>
+            <button id="remember-btn" class="action-btn btn-remember" type="button">
+              <span class="action-title">記得</span>
+              <span id="remember-hint" class="action-sub">升下一級</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. 今日完成畫面 -->
+      <section id="done-view" class="panel-card done-card hidden" aria-labelledby="done-title">
+        <div class="done-icon" aria-hidden="true">✓</div>
+        <h1 id="done-title" class="done-title">今天全部複習完了！</h1>
+        <p id="done-summary" class="done-desc"></p>
+        <div class="done-actions">
+          <button id="done-undo-btn" class="btn-secondary hidden" type="button">復原最後一張</button>
+          <button id="done-sync-btn" class="btn-primary" type="button">立即同步並重新檢查</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 設定抽屜／視窗 -->
+  <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="settings-title" class="modal-title">設定</h2>
+        <button id="settings-close-btn" class="icon-btn" type="button" aria-label="關閉設定">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- GitHub 連線與同步 -->
+        <section class="settings-group">
+          <h3 class="settings-heading">GitHub 資料同步（vocab-data）</h3>
+          <div class="sync-summary-box">
+            <div id="settings-mode-label" class="sync-summary-line">模式：GitHub 同步</div>
+            <div id="settings-pending-label" class="sync-summary-line">待同步筆數：0 筆</div>
+            <div id="settings-last-sync-label" class="sync-summary-line">上次同步：尚未同步</div>
+          </div>
+          <label class="field-label" for="settings-token-input">GitHub Fine-grained 權杖</label>
+          <div class="token-input-wrap">
+            <input
+              id="settings-token-input"
+              class="text-input"
+              type="password"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              placeholder="github_pat_..."
+            >
+            <button id="settings-toggle-token" class="ghost-inline-btn" type="button">顯示</button>
+          </div>
+          <div class="settings-btn-row">
+            <button id="settings-save-token-btn" class="btn-primary btn-sm" type="button">儲存權杖並同步</button>
+            <button id="settings-sync-now-btn" class="btn-secondary btn-sm" type="button">立即同步</button>
+          </div>
+          <div class="settings-btn-row">
+            <button id="settings-demo-btn" class="btn-ghost btn-sm" type="button">切換範例資料</button>
+            <button id="settings-clear-token-btn" class="btn-danger-ghost btn-sm" type="button">清除本機權杖</button>
+          </div>
+        </section>
+
+        <!-- 發音設定 -->
+        <section class="settings-group">
+          <h3 class="settings-heading">發音（Web Speech API）</h3>
+          <div class="setting-row">
+            <label for="setting-accent">口音</label>
+            <select id="setting-accent" class="select-input">
+              <option value="en-US">美式英文（預設）</option>
+              <option value="en-GB">英式英文</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <label for="setting-rate">語速</label>
+            <select id="setting-rate" class="select-input">
+              <option value="0.75">0.75x（較慢）</option>
+              <option value="0.9">0.9x（略慢）</option>
+              <option value="1">1.0x（正常）</option>
+              <option value="1.15">1.15x（略快）</option>
+            </select>
+          </div>
+        </section>
+
+        <!-- 回饋與動畫 -->
+        <section class="settings-group">
+          <h3 class="settings-heading">回饋與節奏</h3>
+          <label class="toggle-row">
+            <span>答題音效</span>
+            <input id="setting-sound" type="checkbox" checked>
+          </label>
+          <label class="toggle-row">
+            <span>翻卡與切換動畫</span>
+            <input id="setting-animations" type="checkbox" checked>
+          </label>
+        </section>
+
+        <!-- 間隔表設定 -->
+        <section class="settings-group">
+          <div class="section-header-row">
+            <h3 class="settings-heading">記憶曲線間隔（天）</h3>
+            <button id="settings-reset-intervals-btn" class="ghost-inline-btn" type="button">重設預設</button>
+          </div>
+          <div id="intervals-grid" class="intervals-grid"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
