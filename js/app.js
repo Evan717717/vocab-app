@@ -47,6 +47,11 @@ import {
   normalizePosList,
   normalizeWordForCompare,
 } from './word-form.js';
+import {
+  buildAutofillStatusMessage,
+  computeAutofillPatch,
+  lookupWordAutofill,
+} from './autofill.js';
 
 const BATCH_SYNC_THRESHOLD = 10;
 const REVIEW_INPUT_GUARD_MS = 400;
@@ -66,6 +71,10 @@ function createEmptyAddDraft() {
 }
 
 const initialMeta = loadMeta();
+const initialAddDrafts = {
+  github: loadAddDraft('github') || createEmptyAddDraft(),
+  demo: loadAddDraft('demo') || createEmptyAddDraft(),
+};
 const state = {
   words: [],
   dueQueue: [],
@@ -93,7 +102,17 @@ const state = {
   editingWordId: null,
   editingOriginalSnapshot: null,
   pendingDiscardAction: null,
-  addDraft: loadAddDraft(initialMeta.mode) || createEmptyAddDraft(),
+  addDrafts: initialAddDrafts,
+  addDraftDirtyInMemory: {
+    github: false,
+    demo: false,
+  },
+  addDraft: initialAddDrafts[initialMeta.mode === 'demo' ? 'demo' : 'github'],
+  autofillRequestSeq: 0,
+  autofillAbortController: null,
+  autofillPickedExample: null,
+  autofillExampleCandidates: [],
+  autofillMarkedFields: new Set(),
   selectedPos: [],
   extraPosOptions: [],
   todayStr: getTodayDateStr(),
@@ -146,8 +165,11 @@ function bindElements() {
     'undo-btn', 'undo-label', 'forgot-btn', 'forgot-hint', 'remember-btn', 'remember-hint',
     'done-view', 'done-summary', 'done-undo-btn', 'done-sync-btn',
     'word-form-view', 'word-form-title', 'word-form-subtitle', 'word-form',
-    'word-form-word', 'word-form-error',
+    'word-form-word', 'word-form-autofill-btn', 'word-form-autofill-status', 'word-form-error',
     'word-form-more-toggle', 'word-form-more-toggle-text', 'word-form-more-fields',
+    'word-form-pos-autofill-badge', 'word-form-meaning-autofill-badge',
+    'word-form-example-autofill-badge', 'word-form-similar-autofill-badge',
+    'word-form-example-picker', 'word-form-example-list',
     'word-form-pos-group', 'word-form-meaning', 'word-form-example',
     'word-form-similar', 'word-form-note',
     'word-form-detail-group', 'word-form-detail',
@@ -970,6 +992,208 @@ function showDiscardBanner(action) {
   }
 }
 
+function cancelActiveAutofill() {
+  state.autofillRequestSeq += 1;
+  if (state.autofillAbortController) {
+    try {
+      state.autofillAbortController.abort();
+    } catch {
+      // ignore
+    }
+    state.autofillAbortController = null;
+  }
+  if (el['word-form-autofill-btn']) {
+    el['word-form-autofill-btn'].disabled = false;
+    el['word-form-autofill-btn'].textContent = '自動填入';
+  }
+}
+
+function setAutofillFieldBadge(field, visible) {
+  const badgeEl = el[`word-form-${field}-autofill-badge`];
+  if (visible) {
+    state.autofillMarkedFields.add(field);
+    badgeEl?.classList.remove('hidden');
+  } else {
+    state.autofillMarkedFields.delete(field);
+    badgeEl?.classList.add('hidden');
+  }
+}
+
+function setAutofillStatus(message, tone = 'info') {
+  const statusEl = el['word-form-autofill-status'];
+  if (!statusEl) return;
+  if (!message) {
+    statusEl.textContent = '';
+    statusEl.dataset.tone = '';
+    statusEl.classList.add('hidden');
+    return;
+  }
+  statusEl.textContent = message;
+  statusEl.dataset.tone = tone;
+  statusEl.classList.remove('hidden');
+}
+
+function clearExampleCandidates() {
+  state.autofillExampleCandidates = [];
+  state.autofillPickedExample = null;
+  if (el['word-form-example-list']) {
+    el['word-form-example-list'].innerHTML = '';
+  }
+  el['word-form-example-picker']?.classList.add('hidden');
+}
+
+function clearAutofillUI({ cancelRequest = true } = {}) {
+  if (cancelRequest) {
+    cancelActiveAutofill();
+  }
+  setAutofillStatus('');
+  for (const field of ['pos', 'meaning', 'example', 'similar']) {
+    setAutofillFieldBadge(field, false);
+  }
+  clearExampleCandidates();
+}
+
+function updateExampleCandidatePressedState() {
+  const listEl = el['word-form-example-list'];
+  if (!listEl || !Array.isArray(listEl.children)) return;
+  for (const child of listEl.children) {
+    const sentence = child.dataset?.sentence ?? child.textContent;
+    const isPicked = Boolean(state.autofillPickedExample && sentence === state.autofillPickedExample);
+    child.setAttribute('aria-pressed', isPicked ? 'true' : 'false');
+  }
+}
+
+function renderExampleCandidates(candidates) {
+  clearExampleCandidates();
+  if (!Array.isArray(candidates) || candidates.length === 0) return;
+
+  const pickerEl = el['word-form-example-picker'];
+  const listEl = el['word-form-example-list'];
+  if (!pickerEl || !listEl) return;
+
+  state.autofillExampleCandidates = [...candidates];
+  for (const sentence of candidates) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'example-candidate-btn';
+    // 一律以純文字顯示外部例句，絕不以 HTML 解析
+    btn.textContent = sentence;
+    btn.dataset.sentence = sentence;
+    btn.setAttribute('aria-pressed', 'false');
+    btn.addEventListener('click', () => {
+      const exampleInput = el['word-form-example'];
+      if (!exampleInput) return;
+      const curVal = exampleInput.value;
+      if (curVal.trim() && curVal !== state.autofillPickedExample) {
+        showToast('例句欄位已有內容，未覆蓋');
+        return;
+      }
+      exampleInput.value = sentence;
+      state.autofillPickedExample = sentence;
+      setAutofillFieldBadge('example', true);
+      updateExampleCandidatePressedState();
+      clearWordFormError();
+      hideDiscardBanner();
+      if (state.wordFormMode === 'add') {
+        syncAddDraftFromDom();
+      }
+    });
+    listEl.appendChild(btn);
+  }
+  pickerEl.classList.remove('hidden');
+}
+
+async function handleWordFormAutofill() {
+  clearWordFormError();
+  hideDiscardBanner();
+
+  const cleanedWord = cleanWordText(el['word-form-word'] ? el['word-form-word'].value : '');
+  if (!cleanedWord) {
+    showWordFormError('請先輸入單字', { focusWord: true });
+    return;
+  }
+
+  cancelActiveAutofill();
+  clearAutofillUI({ cancelRequest: false });
+
+  const reqSeq = ++state.autofillRequestSeq;
+  const requestedWordKey = normalizeWordForCompare(cleanedWord);
+  const controller = new AbortController();
+  state.autofillAbortController = controller;
+
+  if (el['word-form-autofill-btn']) {
+    el['word-form-autofill-btn'].disabled = true;
+    el['word-form-autofill-btn'].textContent = '查詢中…';
+  }
+  setAutofillStatus('正在查詢字典…', 'info');
+
+  try {
+    const lookupResult = await lookupWordAutofill(cleanedWord, {
+      signal: controller.signal,
+    });
+
+    // 若查詢途中已改單字、重查、送出或離開表單，丟棄舊結果（AC-04）
+    const currentWordKey = normalizeWordForCompare(el['word-form-word'] ? el['word-form-word'].value : '');
+    if (
+      reqSeq !== state.autofillRequestSeq
+      || controller.signal.aborted
+      || getActiveViewId() !== 'word-form-view'
+      || currentWordKey !== requestedWordKey
+    ) {
+      return;
+    }
+
+    const patchResult = computeAutofillPatch(readWordFormValues(), lookupResult);
+    const { patch, filledFields, exampleCandidates } = patchResult;
+
+    if (patch.pos && patch.pos.length > 0) {
+      state.selectedPos = [...patch.pos];
+      for (const p of patch.pos) {
+        if (!POS_OPTIONS.includes(p) && !state.extraPosOptions.includes(p)) {
+          state.extraPosOptions.push(p);
+        }
+      }
+      renderWordFormPosOptions();
+      setAutofillFieldBadge('pos', true);
+    }
+
+    if (typeof patch.meaning === 'string' && el['word-form-meaning']) {
+      el['word-form-meaning'].value = patch.meaning;
+      setAutofillFieldBadge('meaning', true);
+    }
+
+    if (typeof patch.similar === 'string' && el['word-form-similar']) {
+      el['word-form-similar'].value = patch.similar;
+      setAutofillFieldBadge('similar', true);
+    }
+
+    renderExampleCandidates(exampleCandidates);
+
+    if (state.wordFormMode === 'add' && (filledFields.length > 0 || exampleCandidates.length > 0)) {
+      setMoreFieldsExpanded(true);
+    }
+    if (state.wordFormMode === 'add' && filledFields.length > 0) {
+      syncAddDraftFromDom();
+    }
+
+    const status = buildAutofillStatusMessage(lookupResult, patchResult);
+    setAutofillStatus(status.message, status.tone);
+  } catch {
+    if (reqSeq !== state.autofillRequestSeq || controller.signal.aborted) {
+      return;
+    }
+    setAutofillStatus('自動填入查詢失敗，仍可手動填寫並儲存。', 'warn');
+  } finally {
+    if (reqSeq === state.autofillRequestSeq) {
+      state.autofillAbortController = null;
+      if (el['word-form-autofill-btn']) {
+        el['word-form-autofill-btn'].disabled = false;
+        el['word-form-autofill-btn'].textContent = '自動填入';
+      }
+    }
+  }
+}
+
 function renderWordFormPosOptions() {
   const container = el['word-form-pos-group'];
   if (!container) return;
@@ -990,6 +1214,7 @@ function renderWordFormPosOptions() {
         state.selectedPos = [...state.selectedPos, pos];
       }
       btn.setAttribute('aria-pressed', state.selectedPos.includes(pos) ? 'true' : 'false');
+      setAutofillFieldBadge('pos', false);
       if (state.wordFormMode === 'add') {
         syncAddDraftFromDom();
       }
@@ -1022,10 +1247,11 @@ function readWordFormValues() {
 
 function syncAddDraftFromDom() {
   if (state.wordFormMode !== 'add') return;
+  const mode = getCurrentMode();
   const moreExpanded = Boolean(
     el['word-form-more-fields'] && !el['word-form-more-fields'].classList.contains('hidden'),
   );
-  state.addDraft = {
+  const draft = {
     word: el['word-form-word'] ? el['word-form-word'].value : '',
     pos: [...state.selectedPos],
     meaning: el['word-form-meaning'] ? el['word-form-meaning'].value : '',
@@ -1034,7 +1260,10 @@ function syncAddDraftFromDom() {
     note: el['word-form-note'] ? el['word-form-note'].value : '',
     moreExpanded,
   };
-  saveAddDraft(state.addDraft, getCurrentMode());
+  state.addDrafts[mode] = draft;
+  state.addDraft = draft;
+  const saved = saveAddDraft(draft, mode);
+  state.addDraftDirtyInMemory[mode] = !saved;
 }
 
 function applyAddDraftToDom() {
@@ -1062,8 +1291,15 @@ function enterAddMode() {
   state.editingOriginalSnapshot = null;
   hideDiscardBanner();
   clearWordFormError();
+  clearAutofillUI();
 
-  state.addDraft = loadAddDraft(getCurrentMode()) || createEmptyAddDraft();
+  const mode = getCurrentMode();
+  if (state.addDraftDirtyInMemory[mode]) {
+    state.addDraft = state.addDrafts[mode] || createEmptyAddDraft();
+  } else {
+    state.addDraft = loadAddDraft(mode) || state.addDrafts[mode] || createEmptyAddDraft();
+    state.addDrafts[mode] = state.addDraft;
+  }
 
   if (el['word-form-title']) el['word-form-title'].textContent = '新增單字';
   if (el['word-form-subtitle']) el['word-form-subtitle'].textContent = '隔天開始複習';
@@ -1103,6 +1339,7 @@ function openEditView() {
   state.editingOriginalSnapshot = extractEditableSnapshot(latest);
   hideDiscardBanner();
   clearWordFormError();
+  clearAutofillUI();
 
   const existingPos = normalizePosList(latest.pos);
   state.selectedPos = [...existingPos];
@@ -1147,6 +1384,15 @@ function restoreReviewView({ preferBackForWordId = null } = {}) {
     return;
   }
 
+  // 若編輯途中同步帶進更早到期的卡片，但原本正在編輯的這張仍在今日清單中，回到同一張背面
+  if (preferBackForWordId) {
+    const editedIdx = state.dueQueue.findIndex((w) => w.id === preferBackForWordId);
+    if (editedIdx > 0) {
+      const [editedCard] = state.dueQueue.splice(editedIdx, 1);
+      state.dueQueue.unshift(editedCard);
+    }
+  }
+
   const currentWord = state.dueQueue[0];
   const expectedId = preferBackForWordId || state.renderedCardId;
   const cardChanged = !expectedId || currentWord.id !== expectedId;
@@ -1178,6 +1424,7 @@ function returnToCardBack() {
   state.wordFormMode = 'add';
   hideDiscardBanner();
   clearWordFormError();
+  clearAutofillUI();
 
   restoreReviewView({ preferBackForWordId: editedId });
 }
@@ -1186,6 +1433,7 @@ function navigateToTodayView() {
   const wasEdit = getActiveViewId() === 'word-form-view' && state.wordFormMode === 'edit';
   if (getActiveViewId() === 'word-form-view' && state.wordFormMode === 'add') {
     syncAddDraftFromDom();
+    cancelActiveAutofill();
   }
   if (wasEdit) {
     returnToCardBack();
@@ -1291,8 +1539,12 @@ function handleWordFormSubmit(e) {
         el['word-form-more-fields'] && !el['word-form-more-fields'].classList.contains('hidden'),
       );
       clearAddDraft(mode);
-      state.addDraft = { ...createEmptyAddDraft(), moreExpanded: keepExpanded };
+      state.addDraftDirtyInMemory[mode] = false;
+      const nextDraft = { ...createEmptyAddDraft(), moreExpanded: keepExpanded };
+      state.addDrafts[mode] = nextDraft;
+      state.addDraft = nextDraft;
       state.addSaveGuardUntil = Date.now() + ADD_SAVE_GUARD_MS;
+      clearAutofillUI();
       applyAddDraftToDom();
 
       updateSyncIndicator();
@@ -1515,8 +1767,20 @@ function bindEvents() {
   });
 
   el.flashcard.addEventListener('keydown', (e) => {
+    const target = e.target;
+    if (
+      target
+      && target !== el.flashcard
+      && (
+        ['BUTTON', 'A', 'INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
+        || (typeof target.closest === 'function' && target.closest('button, a, input, textarea, select'))
+      )
+    ) {
+      return;
+    }
     if (e.key === ' ' || e.key === 'Enter') {
       e.preventDefault();
+      e.stopPropagation();
       flipCard();
     }
   });
@@ -1558,6 +1822,9 @@ function bindEvents() {
   if (el['word-form']) {
     el['word-form'].addEventListener('submit', handleWordFormSubmit);
   }
+  if (el['word-form-autofill-btn']) {
+    el['word-form-autofill-btn'].addEventListener('click', () => handleWordFormAutofill());
+  }
   if (el['word-form-more-toggle']) {
     el['word-form-more-toggle'].addEventListener('click', () => {
       const isExpanded = el['word-form-more-toggle'].getAttribute('aria-expanded') === 'true';
@@ -1575,6 +1842,19 @@ function bindEvents() {
       el[fieldId].addEventListener('input', () => {
         clearWordFormError();
         hideDiscardBanner();
+        if (fieldId === 'word-form-word') {
+          cancelActiveAutofill();
+          setAutofillStatus('');
+          clearExampleCandidates();
+        } else if (fieldId === 'word-form-meaning') {
+          setAutofillFieldBadge('meaning', false);
+        } else if (fieldId === 'word-form-similar') {
+          setAutofillFieldBadge('similar', false);
+        } else if (fieldId === 'word-form-example') {
+          state.autofillPickedExample = null;
+          setAutofillFieldBadge('example', false);
+          updateExampleCandidatePressedState();
+        }
         if (state.wordFormMode === 'add') {
           syncAddDraftFromDom();
         }
@@ -1651,9 +1931,8 @@ function bindEvents() {
   el['settings-sync-now-btn'].addEventListener('click', async () => {
     const ok = await syncNow({ silent: false });
     if (ok && state.meta.mode === 'github') {
-      if (getActiveViewId() === 'word-form-view') {
-        state.needsQueueRebuildOnToday = true;
-      } else {
+      // 在新增／編輯表單中，syncNow 內的 refreshDueQueueAfterSync 已更新 dueQueue 且保留本次完成數，不強迫重建佇列
+      if (getActiveViewId() !== 'word-form-view') {
         rebuildQueueFromWords();
       }
     }
@@ -1666,6 +1945,7 @@ function bindEvents() {
 
   el['settings-clear-token-btn'].addEventListener('click', () => {
     clearToken();
+    clearAutofillUI();
     state.meta.mode = 'github';
     saveMeta(state.meta);
     state.words = [];
@@ -1721,6 +2001,16 @@ function bindEvents() {
     if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
 
     if (e.key === ' ' || e.key === 'Enter') {
+      const target = e.target;
+      if (
+        target
+        && (
+          ['BUTTON', 'A'].includes(target.tagName)
+          || (typeof target.closest === 'function' && target.closest('button, a'))
+        )
+      ) {
+        return;
+      }
       e.preventDefault();
       flipCard();
     } else if (e.key === 'ArrowRight' || e.key === '2') {

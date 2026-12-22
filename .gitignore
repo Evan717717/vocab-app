@@ -1,0 +1,5 @@
+# 原始大型字典檔與建置暫存依賴（禁止 commit）
+ecdict.csv
+ecdict*.csv
+node_modules/
+.DS_Store

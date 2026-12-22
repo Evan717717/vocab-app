@@ -1311,3 +1311,150 @@ textarea {
 .nav-btn:active {
   transform: scale(0.97);
 }
+
+/* 自動填入（T-004） */
+.word-input-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.autofill-btn {
+  flex-shrink: 0;
+  min-height: 46px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform var(--anim-duration) ease, opacity var(--anim-duration) ease;
+}
+
+.autofill-btn:active {
+  transform: scale(0.97);
+}
+
+.autofill-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.autofill-status {
+  margin: 2px 0 0;
+  padding: 8px 11px;
+  border-radius: 10px;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  word-break: break-word;
+}
+
+.autofill-status[data-tone="warn"] {
+  background: var(--mark-bg);
+  color: var(--mark-text);
+  border-color: transparent;
+}
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.field-label-row .field-label {
+  margin-bottom: 0;
+}
+
+.autofill-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.example-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.example-picker-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.example-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.example-candidate-btn {
+  width: 100%;
+  text-align: left;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  cursor: pointer;
+  word-break: break-word;
+  transition: border-color var(--anim-duration) ease, background var(--anim-duration) ease;
+}
+
+.example-candidate-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.settings-sources {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.sources-note {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.sources-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.sources-list a {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
