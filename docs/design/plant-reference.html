@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>盆栽樣式參考</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;display:flex;flex-direction:column;background:light-dark(#fff,#0e0e10);color:light-dark(#17161a,#f2f1f4);
+ font:16px/1.55 -apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;overflow:hidden}
+button,input{font:inherit;color:inherit}
+button{border:0;background:none;padding:0;cursor:pointer;touch-action:manipulation}
+button:focus-visible,input:focus-visible{outline:3px solid currentColor;outline-offset:2px}
+h1,h2,p{margin:0}
+/* 上方切換列：只屬於預覽頁 */
+#pick{display:none;grid-template-columns:repeat(3,1fr);gap:4px;padding:6px 12px;max-width:460px;width:100%;margin:auto;margin-block:0}
+#pick button{min-height:44px;border-radius:10px;font-weight:600;color:light-dark(#5c5a63,#b1aeb9)}
+#pick button[aria-pressed=true]{background:light-dark(#17161a,#f2f1f4);color:light-dark(#fff,#17161a)}
+#stage{flex:1;min-height:0;display:flex;justify-content:center}
+.app{display:none;flex:1;max-width:460px;height:100%;position:relative;flex-direction:column;overflow:hidden}
+.app.on{display:flex}
+.cap{display:none}
+@media(min-width:1000px){
+ #pick{display:none}
+ #stage{gap:36px;padding:24px;align-items:center}
+ .col{display:flex;flex-direction:column;height:100%;max-height:850px;flex:0 1 390px}
+ .cap{display:block;padding:0 6px 12px;font-size:18px;font-weight:600}
+ .app{display:flex;flex:1;min-height:0;border-radius:36px;box-shadow:0 0 0 1px light-dark(#d9d8dd,#36353b),0 24px 50px -20px #0006}
+}
+@media(max-width:999px){.col{display:contents}}
+/* ---- 三款共用骨架 ---- */
+.app{--ink:light-dark(#17161a,#f4f2f6);--sub:light-dark(#5a5862,#b5b1bf);--line:light-dark(#dddbe2,#3a3841);--sheet:light-dark(#fff,#1f1e24);--soft:light-dark(#f1f0f4,#2b2a32);--go:#1f8a4c;--goInk:#fff;--no:#c8480f;--noInk:#fff;--acc:#17161a;color:var(--ink)}
+.top{flex:none;display:flex;align-items:center;gap:10px;padding:14px 18px 8px}
+.top b{font-size:17px;margin-right:auto}
+.pill{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;min-height:44px;padding:0 6px}
+.pill i{width:8px;height:8px;border-radius:9px;background:#1f9d55}
+.seg{flex:none;display:flex;gap:4px;padding:0 18px}
+.seg i{flex:1;height:6px;border-radius:6px;background:var(--line)}
+.seg i.d{background:var(--ink)}
+.main{flex:1;min-height:0;display:flex;flex-direction:column;padding:14px 18px 0;position:relative}
+.card{flex:1;min-height:0;display:flex;flex-direction:column;cursor:pointer;position:relative}
+.word{line-height:1.08;overflow-wrap:anywhere}
+.lv{font-size:14px;font-weight:700}
+.hint{color:var(--sub);font-size:14px}
+.say{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;min-width:44px;padding:0 16px;border-radius:99px;background:var(--soft);font-weight:600;font-size:15px}
+.say.r{padding:0;flex:none}
+.say.play svg{animation:p .5s 2}@keyframes p{50%{transform:scale(1.25)}}
+svg.ic{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.scroll{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding-bottom:16px}
+.hd{display:flex;align-items:center;gap:8px}
+.hd .word{margin-right:auto}
+.edit{min-height:44px;padding:0 12px;font-size:14px;font-weight:600;color:var(--sub)}
+.mean{font-size:22px;font-weight:700;line-height:1.4}
+.pos{color:var(--sub)}
+.sec{margin-top:18px}
+.sec h2{font-size:14px;font-weight:600;color:var(--sub);margin-bottom:4px}
+.ex{display:flex;gap:10px;align-items:flex-start}
+.ex p{flex:1;font-size:17px;padding-top:8px}
+.trb{min-height:44px;font-size:14px;font-weight:600;text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px}
+.tr{font-size:16px;color:var(--sub);animation:in .2s}
+@keyframes in{from{opacity:0;transform:translateY(6px)}}
+.fresh{animation:in .22s}
+.dock{flex:none;padding:6px 18px 10px}
+.undo{display:flex;margin:auto;align-items:center;gap:6px;min-height:44px;padding:0 12px;font-size:14px;font-weight:600;color:var(--sub)}
+.undo:disabled{visibility:hidden}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.big{min-height:62px;border-radius:16px;font-size:19px;font-weight:700;line-height:1.25}
+.big small{display:block;font-size:13px;font-weight:600}
+.big.n{background:var(--no);color:var(--noInk)}.big.y{background:var(--go);color:var(--goInk)}
+.big:active{transform:translateY(2px)}
+.nav{flex:none;display:grid;grid-template-columns:repeat(3,1fr);padding:4px 10px max(6px,env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+.nav button{min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:13px;font-weight:600;color:var(--sub);gap:1px}
+.nav [aria-current]{color:var(--ink)}
+.page{flex:1;min-height:0;display:flex;flex-direction:column}
+.page>h1{font-size:28px;margin-bottom:12px}
+.fld{width:100%;min-height:50px;border-radius:12px;border:1.5px solid var(--line);background:var(--sheet);padding:0 14px;font-size:17px}
+.page label{display:block;font-size:14px;font-weight:600;margin:12px 0 5px}
+.act{width:100%;min-height:50px;border-radius:14px;background:var(--acc);color:light-dark(#fff,#17161a);font-weight:700;margin-top:14px}
+.act.alt{background:var(--soft);color:var(--ink)}
+.row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;min-height:62px;padding:8px 0;border-bottom:1px solid var(--line)}
+.row span{flex:1}.row strong{display:block;font-size:18px;line-height:1.3}.row em{font-style:normal;color:var(--sub);font-size:15px}
+.main:has(.done){overflow-y:auto}
+.done{flex:1 0 auto;padding-bottom:16px;display:flex;flex-direction:column;justify-content:center;gap:12px}
+.done h1{font-size:34px;line-height:1.15}
+.toast{position:absolute;left:18px;right:18px;top:62px;z-index:9;background:light-dark(#17161a,#f4f2f6);color:light-dark(#fff,#17161a);border-radius:12px;padding:12px 16px;font-size:15px;animation:in .2s}
+/* ---- 1 字典 ---- */
+/* ---- 2 色卡 ---- */
+/* ---- 3 盆栽 ---- */
+.plant{--ink:light-dark(#16302a,#eaf4ea);--sub:light-dark(#46605a,#a9c2b8);--line:light-dark(#cfdcd0,#2f4a48);--sheet:light-dark(#fff,#142a2d);--soft:light-dark(#eaf2e6,#21403f);--go:light-dark(#237a45,#6fd08a);--goInk:light-dark(#fff,#0c2417);--no:light-dark(#b9501f,#ff9d63);--noInk:light-dark(#fff,#341202);--acc:light-dark(#237a45,#6fd08a);background:var(--sheet)}
+.plant .sky{position:absolute;inset:-160px -18px 0;background:light-dark(#9fdcdf,#0e2136)}
+.plant .sky svg{width:100%;height:100%;display:block}
+.plant .back .sky{inset-inline:0}.plant .back .sun{display:none}
+.plant .top,.plant .seg{position:relative;z-index:2}.plant .pot>svg{position:relative}
+.plant .seg i{background:light-dark(#ffffff90,#ffffff30)}.plant .seg i.d{background:light-dark(#16302a,#ffd75e)}
+.plant .main{padding:0}
+.plant .front{padding:0 18px}
+.plant .pot{flex:1.08;min-height:0;display:flex;align-items:flex-end;justify-content:center;position:relative;padding-bottom:12px}
+.plant .pot>svg{height:100%;max-height:300px;width:auto;display:block;transform-origin:50% 100%}
+.grow .pot>svg{animation:g .28s cubic-bezier(.2,1.5,.4,1)}@keyframes g{from{transform:scaleY(.8)}}
+.plant .say2{flex:none;padding:14px 0 12px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:8px}
+.plant .word{font-weight:700;letter-spacing:-.025em}
+.plant .front .word{font-size:clamp(34px,var(--fs,46px),50px)}
+.plant .front .lv{color:var(--go)}
+.plant .back .pot{flex:0 0 126px}
+.plant .back .scroll,.plant .back .hd{padding-inline:18px}
+.plant .back .hd{padding-top:14px}
+.plant .back .word{font-size:28px}
+.plant mark{background:light-dark(#ffe27a,#5c4d12);color:inherit;border-radius:4px;padding:0 3px}
+.plant .trb{color:var(--go)}
+.plant .page,.plant .done{padding:14px 18px 0}
+.plant .mini{flex:none;width:44px;height:54px}
+.garden{display:flex;align-items:flex-end;margin-inline:-6px}.garden svg{flex:1;height:auto}
+@media(max-height:640px){.undo{min-height:36px}.big{min-height:54px}.top{padding-top:6px}.front .hint,.plant .sun{display:none}.thumb i{font-size:10px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<nav id="pick" aria-label="選擇樣式"></nav>
+<main id="stage"></main>
+<script>
+{
+const IV={2:1,3:2,4:5,5:11,6:25,7:56,8:126,9:284,10:639};
+const STY=[['plant','盆栽']];
+const W=[
+ {w:'linger',p:'v.',z:'逗留；久久不散',e:'The smell of coffee *lingers* in the kitchen.',t:'咖啡的香味在廚房裡久久不散。',s:'stay（停留，最普通的說法）、loiter（閒晃，帶負面感）',l:2,c:'#ff8f7a'},
+ {w:'sturdy',p:'adj.',z:'堅固的；結實的',e:'This table is *sturdy* enough to stand on.',t:'這張桌子很堅固，站上去也沒問題。',s:'solid（扎實的）、steady（平穩的）',l:3,c:'#ffd04d'},
+ {w:'glimpse',p:'n. / v.',z:'瞥見；匆匆一看',e:'I caught a *glimpse* of the sea from the train.',t:'我從火車上瞥見了大海。',s:'glance（刻意看一眼）、glimpse（剛好看到一眼）',l:5,c:'#ff9ecb'},
+ {w:'reluctant',p:'adj.',z:'不情願的；勉強的',e:'He was *reluctant* to leave the party.',t:'他捨不得離開派對。',s:'hesitant（猶豫的）、unwilling（不願意的）',l:7,c:'#fff'},
+ {w:'thrive',p:'v.',z:'茁壯成長；興旺',e:'These plants *thrive* in warm weather.',t:'這些植物在溫暖的天氣裡長得很好。',s:'grow（成長）、flourish（蓬勃發展，較正式）',l:9,c:'#ff7a66'}];
+const LIB=[...W,{w:'harbor',z:'港口',l:4,c:'#fff'},{w:'gather',z:'聚集；收集',l:6,c:'#ffd04d'},{w:'drift',z:'漂流；漂移',l:8,c:'#ff9ecb'},{w:'candid',z:'坦率的',l:10,c:'#ff7a66'}];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const P={say:'<path d="M11 5 6 9H3v6h3l5 4zM15.500 8.500a5 5 0 0 1 0 7M18.500 6a9 9 0 0 1 0 12"/>',today:'<rect x="4" y="6" width="13" height="14" rx="2"/><path d="M8 3h10a2 2 0 0 1 2 2v11"/>',find:'<circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/>',add:'<path d="M12 5v14M5 12h14"/>',undo:'<path d="M9 7 4 12l5 5M4 12h11a5 5 0 0 1 0 10" transform="translate(0 -2)"/>',set:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'};
+const ic=n=>`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
+
+/* 植物：等級越高越高、葉越多，7 級以後開花 */
+function plant(l,c,cls=''){
+ const top=212-(14+l*15.500),x=y=>100+Math.sin((212-y)/34)*(3+l*.7);
+ let o='';
+ const leaf=(y,d,s)=>`<g transform="translate(${x(y).toFixed(1)} ${y.toFixed(1)}) scale(${d*s} ${s}) rotate(-24)"><path d="M0 0C10-20 34-22 52-6 36 10 14 12 0 0Z" fill="#3fae62"/><path d="M0 0C16 0 34-2 52-6 36 10 14 12 0 0Z" fill="#25834a"/></g>`;
+ const n=Math.max(1,Math.round(l*.75));
+ let st=`M100 214`;for(let y=210;y>=top;y-=4)st+=`L${x(y).toFixed(1)} ${y}`;
+ for(let i=0;i<n;i++){const y=top+4+(i*(198-top)/n),s=Math.min(1,.5+i*.12+l*.03);o+=leaf(y,1,s)+leaf(y+5,-1,s*.94)}
+ const fl=(a,b,r)=>`<g transform="translate(${a} ${b}) scale(${r})">${[0,72,144,216,288].map(q=>`<ellipse cy="-11" rx="8" ry="11" fill="${c}" transform="rotate(${q})"/>`).join('')}<circle r="6.500" fill="#e8940c"/></g>`;
+ let f='';if(l>=7)f+=fl(x(top),top-4,1.1);if(l>=8)f+=fl(x(top)+34,top+30,.8);if(l>=9)f+=fl(x(top)-36,top+44,.85);if(l>=10)f+=fl(x(top)+40,top+78,.75);
+ return `<svg class="${cls}" viewBox="0 20 200 250" role="img" aria-label="等級 ${l} 的植物"><path d="${st}" fill="none" stroke="#2c8a4c" stroke-width="${4+l*.3}" stroke-linecap="round"/>${o}${f}<ellipse cx="100" cy="213" rx="38" ry="6" fill="#4b2e22"/><path d="M64 222h72l-8 44q-1 4-6 4H78q-5 0-6-4z" fill="#d8693a"/><path d="M112 222h24l-8 44q-1 4-6 4h-14z" fill="#b14e26"/><path d="M58 210h84v13q0 3-3 3H61q-3 0-3-3z" fill="#e87d4c"/><path d="M116 210h26v13q0 3-3 3h-23z" fill="#c55c30"/></svg>`}
+const SKY=`<svg viewBox="0 0 390 380" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><style>.a{fill:light-dark(#fff3b8,#3d5878)}.b{fill:light-dark(#c9efec,#1b3650)}.c{fill:light-dark(#7cc7b4,#1a4350)}.d{fill:light-dark(#54ad8b,#17504f)}.e{fill:light-dark(#fff,#2b4a66)}</style><g class="sun"><circle class="a" cx="72" cy="188" r="32"/><path class="e" transform="translate(236 40)" d="M30 150q4-20 24-18 10-20 32-10 20-6 24 12 18 0 18 16z" opacity=".85"/></g><path class="b" d="M0 250Q70 180 150 232T300 210T390 236V380H0z"/><path class="c" d="M0 292Q90 236 190 284T390 262V380H0z"/><path class="d" d="M0 336Q120 296 230 330T390 316V380H0z"/></svg>`;
+
+const S={},Q=()=>W.map(x=>({...x}));
+const init=()=>({q:Q(),i:0,flip:0,tr:0,tab:'today',hist:[],find:'',f:['','',''],msg:'',ok:0,grow:0});
+let cur='plant',H={};
+STY.forEach(([k])=>S[k]=init());
+const mark=s=>esc(s).replace(/\*(.+?)\*/g,'<mark>$1</mark>');
+const fs=w=>`--fs:${Math.round(Math.min(62,560/w.length))}px`;
+const say=(t,r)=>`<button class="say ${r?'r':''}" data-a="say" aria-label="${r?'唸出'+t:'唸出單字'}">${ic('say')}${r?'':'發音'}</button>`;
+
+function card(k,s){
+ const w=s.q[s.i],up=Math.min(10,w.l+1);
+ const pot=k=='plant'?`<div class="pot"><div class="sky">${SKY}</div>${plant(w.l,w.c)}</div>`:'';
+ const lv=`<div class="lv">等級 ${w.l}</div>`;
+ const front=`<h1 class="word" lang="en">${w.w}</h1><p class="pos">${w.p}</p>${say(w.w)}`;
+ const inner=s.flip?`${pot}<div class="hd"><h1 class="word" lang="en">${w.w}</h1><button class="edit" data-a="toast" data-m="編輯畫面和「新增」長得一樣">編輯</button>${say('單字',1)}</div>
+  <div class="scroll"><p class="mean"><span class="pos">${w.p}</span> ${w.z}</p>
+  <div class="sec"><h2>例句</h2><div class="bub"><div class="ex"><p lang="en">${mark(w.e)}</p>${say('例句',1)}</div>
+  <button class="trb" data-a="tr" aria-expanded="${!!s.tr}">${s.tr?'收起翻譯':'看翻譯'}</button>${s.tr?`<p class="tr">${w.t}</p>`:''}</div></div>
+  <div class="sec"><h2>相似詞</h2><p>${w.s}</p></div></div>`
+  :k=='plant'?`${pot}<div class="say2">${lv}${front}<p class="hint">點一下看解釋</p></div>`:`${lv}${front}<p class="hint">點一下看解釋</p>`;
+ return `<div class="main"><article class="card ${s.flip?'back':'front'} fresh" data-a="flip" style="${fs(w.w)}">${inner}</article></div>
+ <div class="dock"><button class="undo" data-a="undo" ${s.hist.length?'':'disabled'}>${ic('undo')}復原上一張</button>
+ <div class="two"><button class="big n" data-a="no">忘了<small>回等級 2，明天再看</small></button><button class="big y" data-a="yes">記得<small>升等級 ${up}，${IV[up]} 天後</small></button></div></div>`}
+
+function done(k,s){
+ const y=s.hist.filter(h=>h.r).length;
+ const pic=`<div class="garden">${s.q.map(w=>plant(w.l,w.c)).join('')}</div>`;
+ return `<div class="main"><div class="done fresh">${pic}<h1>今天的單字都看完了</h1><p>${s.q.length} 個字，記得 ${y} 個，${s.q.length-y} 個明天再見。</p><button class="act" data-a="again">再試一次</button></div></div>`}
+
+const list=(k,s)=>{const q=s.find.trim().toLowerCase(),r=LIB.filter(w=>w.w.includes(q)||w.z.includes(q));
+ return r.map(w=>`<button class="row" data-a="toast" data-m="點進去可以編輯這個字">${plant(w.l,w.c,'mini')}<span><strong lang="en">${w.w}</strong><em>${w.z}</em></span></button>`).join('')||'<p class="hint" style="padding:20px 0">找不到這個字。可以到「新增」加入。</p>'};
+const find=(k,s)=>`<div class="main"><div class="page"><h1>搜尋</h1><input class="fld" id="${k}-find" type="search" data-f="find" aria-label="搜尋單字或中文" placeholder="英文或中文都可以" autocapitalize="off" autocomplete="off" value="${esc(s.find)}"><div class="scroll list">${list(k,s)}</div></div></div>`;
+const add=(k,s)=>`<div class="main"><div class="page"><h1>新增單字</h1><div class="scroll" style="margin:0 -4px;padding:0 4px 16px">
+ ${[['單字','例如 pebble'],['解釋','可以留白'],['例句','可以留白']].map(([n,h],i)=>`<label for="${k}-f${i}" ${i?'':'style="margin-top:0"'}>${n}</label><input class="fld" id="${k}-f${i}" data-f="${i}" placeholder="${h}" autocapitalize="off" autocomplete="off" value="${esc(s.f[i])}">${i?'':`<button class="act alt" data-a="fill">自動填入解釋和例句</button>`}`).join('')}
+ <button class="act" data-a="save">存起來</button></div></div></div>`;
+
+function draw(k){
+ const s=S[k],el=H[k],w=s.q[s.i],end=s.i>=s.q.length,t=s.tab;
+ el.className=`app ${k} ${cur==k?'on':''} ${t=='today'&&!end?(s.flip?'flip':''):'flat'} ${s.grow?'grow':''}`;s.grow=0;
+ el.innerHTML=`<header class="top"><b>${end?'今天完成':`今天還有 ${s.q.length-s.i} 張`}</b><button class="pill" data-a="toast" data-m="這是樣式預覽，不會連到你的單字庫"><i></i>已同步</button><button class="say r" style="background:none" aria-label="設定" data-a="toast" data-m="設定頁會套用同一款樣式">${ic('set')}</button></header>
+ <div class="seg" role="img" aria-label="已完成 ${s.i} 張，共 ${s.q.length} 張">${s.q.map((_,i)=>`<i class="${i<s.i?'d':''}"></i>`).join('')}</div>`
+ +(t=='find'?find(k,s):t=='add'?add(k,s):end?done(k,s):card(k,s))
+ +`<nav class="nav">${[['today','今日'],['find','搜尋'],['add','新增']].map(([a,n])=>`<button data-a="tab" data-t="${a}" ${a==t?'aria-current="page"':''}>${ic(a)}${n}</button>`).join('')}</nav>`;
+}
+let tm;function toast(k,m){H[k].querySelector('.toast')?.remove();const d=document.createElement('div');d.className='toast';d.setAttribute('role','status');d.textContent=m;H[k].append(d);clearTimeout(tm);tm=setTimeout(()=>d.remove(),2200)}
+function rate(s,r){const w=s.q[s.i];s.hist.push({l:w.l,r});w.l=r?Math.min(10,w.l+1):2;s.i++;s.flip=s.tr=0;s.grow=1}
+const A={flip:s=>{s.flip^=1;s.tr=0},tr:s=>{s.tr^=1},yes:s=>rate(s,1),no:s=>rate(s,0),
+ undo:s=>{const h=s.hist.pop();if(h){s.i--;s.q[s.i].l=h.l;s.flip=s.tr=0}},tab:(s,b)=>{s.tab=b.dataset.t},again:(s,b,k)=>{S[k]=init()},
+ fill:(s,b,k)=>{if(!s.f[0].trim())return'先打一個單字';s.f=[s.f[0],s.f[1]||'（自動填入的解釋會出現在這裡）',s.f[2]||'（自動填入的例句會出現在這裡）'];return'已填入空白欄位，可以再修改'},
+ save:s=>{if(!s.f[0].trim())return'先打一個單字';const m='預覽：'+s.f[0]+' 會存進單字庫';s.f=['','',''];return m},toast:(s,b)=>b.dataset.m};
+function show(k){cur=k;STY.forEach(([n])=>H[n].classList.toggle('on',n==k));document.querySelectorAll('#pick button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k==k))}
+function start(d){
+ if(d?.S){Object.assign(S,d.S);cur=d.cur}
+ document.getElementById('pick').innerHTML=STY.map(([k,n])=>`<button data-k="${k}">${n}</button>`).join('');
+ document.getElementById('stage').innerHTML=STY.map(([k,n])=>`<div class="col"><p class="cap">${n}</p><section class="app" data-k="${k}" aria-label="${n}樣式"></section></div>`).join('');
+ STY.forEach(([k])=>{H[k]=document.querySelector(`.app[data-k=${k}]`);draw(k)});show(cur);
+}
+document.getElementById('pick').addEventListener('click',e=>{const b=e.target.closest('button');if(b)show(b.dataset.k)});
+document.getElementById('stage').addEventListener('click',e=>{
+ const b=e.target.closest('[data-a]'),el=e.target.closest('.app');if(!b||!el)return;const k=el.dataset.k,a=b.dataset.a;
+ if(a=='say'){b.classList.remove('play');void b.offsetWidth;b.classList.add('play');toast(k,'預覽沒有聲音，發音另外在改');return}
+ const y=a=='tr'?el.querySelector('.scroll').scrollTop:0,m=A[a](S[k],b,k);if(a!='toast')draw(k);
+ if(a=='tr'){const c=el.querySelector('.scroll');c.scrollTop=y;el.querySelector('.card').classList.remove('fresh');el.querySelector('.trb').focus({preventScroll:true})}
+ if(m)toast(k,m)});
+document.getElementById('stage').addEventListener('input',e=>{const f=e.target.dataset.f,el=e.target.closest('.app');if(!f)return;const k=el.dataset.k;
+ if(f=='find'){S[k].find=e.target.value;el.querySelector('.list').innerHTML=list(k,S[k])}else S[k].f[f]=e.target.value});
+start();
+}
+</script>
+</body>
+</html>

@@ -31,5 +31,5 @@
 | T-004 | 自動填入單字欄位（不用 AI） | READY | Antigravity | .ai/tasks/T-004.md |
 | T-005 | 離開範例模式、例句點一下看翻譯 | DRAFT | — | .ai/tasks/T-005.md |
 | T-006 | 改用自然的錄音發音 | DRAFT | — | .ai/tasks/T-006.md |
-| T-007 | 畫面美化 | 等 Evan 選定樣式 | — | 未建立 |
+| T-007 | 畫面改成「盆栽」樣式 | DRAFT | — | .ai/tasks/T-007.md |
 | T-008 | 搜尋，並編輯今天沒出現的單字 | 未開始 | — | 未建立 |
