@@ -180,6 +180,9 @@ function showView(viewId) {
   for (const id of ['setup-view', 'loading-view', 'review-view', 'done-view']) {
     el[id].classList.toggle('hidden', id !== viewId);
   }
+  if (viewId === 'setup-view') {
+    renderTopbar();
+  }
 }
 
 function getActiveViewId() {
@@ -207,8 +210,9 @@ function updateStreakForToday(todayStr = getEffectiveTodayStr()) {
 }
 
 function renderTopbar() {
+  const isSetupVisible = Boolean(el['setup-view'] && !el['setup-view'].classList.contains('hidden'));
   const remaining = state.dueQueue.length;
-  if (el['setup-view'] && !el['setup-view'].classList.contains('hidden')) {
+  if (isSetupVisible) {
     el['remaining-badge'].textContent = '單字複習';
   } else if (remaining > 0) {
     el['remaining-badge'].textContent = `今日剩 ${remaining} 張`;
@@ -223,10 +227,15 @@ function renderTopbar() {
     el['streak-badge'].classList.add('hidden');
   }
 
-  const total = Math.max(state.sessionTotal, state.sessionReviewed + remaining, 1);
-  const pct = remaining === 0 && state.sessionTotal === 0
-    ? 100
-    : Math.min(100, Math.round((state.sessionReviewed / total) * 100));
+  let pct;
+  if (isSetupVisible) {
+    pct = 0;
+  } else if (remaining === 0 && state.sessionTotal === 0) {
+    pct = 100;
+  } else {
+    const total = Math.max(state.sessionTotal, state.sessionReviewed + remaining, 1);
+    pct = Math.min(100, Math.round((state.sessionReviewed / total) * 100));
+  }
   el['progress-fill'].style.width = `${pct}%`;
   el['progress-track'].setAttribute('aria-valuenow', String(pct));
 }
@@ -258,11 +267,11 @@ function updateUndoUI() {
 function renderCurrentCard(withEnterAnimation = false) {
   stopSpeaking();
   state.isFlipped = false;
+  showView(state.dueQueue.length === 0 ? 'done-view' : 'review-view');
   renderTopbar();
   updateUndoUI();
 
   if (state.dueQueue.length === 0) {
-    showView('done-view');
     const summaryText = state.sessionReviewed > 0
       ? `本次完成了 ${state.sessionReviewed} 個單字。`
       : '今天沒有到期的單字，好好休息吧！';
@@ -270,7 +279,6 @@ function renderCurrentCard(withEnterAnimation = false) {
     return;
   }
 
-  showView('review-view');
   const word = state.dueQueue[0];
   const card = el.flashcard;
 
@@ -1114,7 +1122,6 @@ async function init() {
 
   if (!token) {
     updateSyncIndicator();
-    renderTopbar();
     showView('setup-view');
     return;
   }
