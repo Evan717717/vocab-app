@@ -13,15 +13,18 @@ import {
   reviewWord,
 } from './scheduler.js';
 import {
+  clearAddDraft,
   clearCachedWords,
   clearPendingChanges,
   clearToken,
   getToken,
+  loadAddDraft,
   loadCachedWords,
   loadMeta,
   loadPendingChanges,
   loadSettings,
   loadUndoGuards,
+  saveAddDraft,
   saveCachedWords,
   saveMeta,
   savePendingChanges,
@@ -42,9 +45,12 @@ import {
   findDuplicateWord,
   hasEditableChanges,
   normalizePosList,
+  normalizeWordForCompare,
 } from './word-form.js';
 
 const BATCH_SYNC_THRESHOLD = 10;
+const REVIEW_INPUT_GUARD_MS = 400;
+const ADD_SAVE_GUARD_MS = 400;
 const ALL_VIEW_IDS = ['setup-view', 'loading-view', 'review-view', 'done-view', 'word-form-view'];
 
 function createEmptyAddDraft() {
@@ -65,8 +71,11 @@ const state = {
   dueQueue: [],
   sessionTotal: 0,
   sessionReviewed: 0,
+  renderedCardId: null,
   isFlipped: false,
   isAnimating: false,
+  reviewInputGuardUntil: 0,
+  addSaveGuardUntil: 0,
   pending: loadPendingChanges(initialMeta.mode),
   undoGuards: initialMeta.mode === 'github' ? loadUndoGuards() : {},
   settings: loadSettings(),
@@ -84,7 +93,7 @@ const state = {
   editingWordId: null,
   editingOriginalSnapshot: null,
   pendingDiscardAction: null,
-  addDraft: createEmptyAddDraft(),
+  addDraft: loadAddDraft(initialMeta.mode) || createEmptyAddDraft(),
   selectedPos: [],
   extraPosOptions: [],
   todayStr: getTodayDateStr(),
@@ -347,6 +356,7 @@ function updateDecisionHints(word) {
 
 function renderCardContent(word) {
   if (!word) return;
+  state.renderedCardId = word.id;
 
   // 正面
   el['front-level'].textContent = `Lv. ${word.level}`;
@@ -405,6 +415,7 @@ function renderCurrentCard(withEnterAnimation = false) {
   updateUndoUI();
 
   if (state.dueQueue.length === 0) {
+    state.renderedCardId = null;
     const summaryText = state.sessionReviewed > 0
       ? `本次完成了 ${state.sessionReviewed} 個單字。`
       : '今天沒有到期的單字，好好休息吧！';
@@ -451,6 +462,7 @@ function applyWordUpdateInMemory(updatedWord) {
 
 function handleDecision(outcome) {
   if (state.dueQueue.length === 0 || state.isAnimating) return;
+  if (Date.now() < state.reviewInputGuardUntil) return;
   stopSpeaking();
 
   const mode = getCurrentMode();
@@ -509,7 +521,13 @@ function handleDecision(outcome) {
 
   const advance = () => {
     state.isAnimating = false;
-    renderCurrentCard(true);
+    const activeView = getActiveViewId();
+    if (activeView === 'review-view' || activeView === 'done-view') {
+      renderCurrentCard(true);
+    } else {
+      renderTopbar();
+      updateUndoUI();
+    }
     // 每滿 10 張或今日全部複習完時自動批次同步
     if (getCurrentMode() === 'github' && (getPendingCount() >= BATCH_SYNC_THRESHOLD || finishedSession)) {
       syncNow({ silent: true });
@@ -619,14 +637,9 @@ function refreshDueQueueAfterSync() {
 
   const activeView = getActiveViewId();
   if (activeView === 'word-form-view') {
+    state.dueQueue = getDueWords(state.words, state.todayStr);
     if (dateChanged) {
       state.needsQueueRebuildOnToday = true;
-    } else {
-      // 更新待複習佇列資料（不切走畫面、不清空表單）
-      const byId = new Map(state.words.map((w) => [w.id, w]));
-      state.dueQueue = state.dueQueue
-        .map((w) => byId.get(w.id) || w)
-        .filter((w) => w && Number(w.level) >= MIN_ACTIVE_LEVEL && typeof w.due === 'string' && w.due && w.due <= state.todayStr);
     }
     renderTopbar();
     return;
@@ -933,10 +946,14 @@ function clearWordFormError() {
   el['word-form-error'].classList.add('hidden');
 }
 
-function showWordFormError(message) {
+function showWordFormError(message, { focusWord = false } = {}) {
   if (!el['word-form-error']) return;
   el['word-form-error'].textContent = message;
   el['word-form-error'].classList.remove('hidden');
+  if (focusWord) {
+    el['word-form-word']?.focus?.({ preventScroll: true });
+  }
+  el['word-form-error'].scrollIntoView?.({ block: 'center' });
 }
 
 function hideDiscardBanner() {
@@ -1017,6 +1034,7 @@ function syncAddDraftFromDom() {
     note: el['word-form-note'] ? el['word-form-note'].value : '',
     moreExpanded,
   };
+  saveAddDraft(state.addDraft, getCurrentMode());
 }
 
 function applyAddDraftToDom() {
@@ -1044,6 +1062,8 @@ function enterAddMode() {
   state.editingOriginalSnapshot = null;
   hideDiscardBanner();
   clearWordFormError();
+
+  state.addDraft = loadAddDraft(getCurrentMode()) || createEmptyAddDraft();
 
   if (el['word-form-title']) el['word-form-title'].textContent = '新增單字';
   if (el['word-form-subtitle']) el['word-form-subtitle'].textContent = '隔天開始複習';
@@ -1106,12 +1126,8 @@ function openEditView() {
   showView('word-form-view');
 }
 
-function returnToCardBack({ refreshContent = false } = {}) {
-  state.editingWordId = null;
-  state.editingOriginalSnapshot = null;
-  state.wordFormMode = 'add';
-  hideDiscardBanner();
-  clearWordFormError();
+function restoreReviewView({ preferBackForWordId = null } = {}) {
+  state.reviewInputGuardUntil = Date.now() + REVIEW_INPUT_GUARD_MS;
 
   if (state.needsQueueRebuildOnToday || getEffectiveTodayStr() !== state.todayStr) {
     rebuildQueueFromWords();
@@ -1119,21 +1135,51 @@ function returnToCardBack({ refreshContent = false } = {}) {
   }
 
   if (state.dueQueue.length === 0) {
+    state.renderedCardId = null;
+    state.isFlipped = false;
+    const summaryText = state.sessionReviewed > 0
+      ? `本次完成了 ${state.sessionReviewed} 個單字。`
+      : '今天沒有到期的單字，好好休息吧！';
+    el['done-summary'].textContent = summaryText;
     showView('done-view');
     renderTopbar();
     updateUndoUI();
     return;
   }
 
-  if (refreshContent) {
-    renderCardContent(state.dueQueue[0]);
+  const currentWord = state.dueQueue[0];
+  const expectedId = preferBackForWordId || state.renderedCardId;
+  const cardChanged = !expectedId || currentWord.id !== expectedId;
+
+  const card = el.flashcard;
+  card.classList.remove('anim-enter', 'anim-flip', 'anim-exit-left', 'anim-exit-right');
+  card.style.transform = '';
+  card.style.opacity = '';
+
+  renderCardContent(currentWord);
+
+  if (cardChanged) {
+    state.isFlipped = false;
+  } else if (preferBackForWordId) {
+    state.isFlipped = true;
   }
-  state.isFlipped = true;
-  el['card-front'].classList.add('hidden');
-  el['card-back'].classList.remove('hidden');
+
+  el['card-front'].classList.toggle('hidden', state.isFlipped);
+  el['card-back'].classList.toggle('hidden', !state.isFlipped);
   showView('review-view');
   renderTopbar();
   updateUndoUI();
+}
+
+function returnToCardBack() {
+  const editedId = state.editingWordId;
+  state.editingWordId = null;
+  state.editingOriginalSnapshot = null;
+  state.wordFormMode = 'add';
+  hideDiscardBanner();
+  clearWordFormError();
+
+  restoreReviewView({ preferBackForWordId: editedId });
 }
 
 function navigateToTodayView() {
@@ -1142,18 +1188,11 @@ function navigateToTodayView() {
     syncAddDraftFromDom();
   }
   if (wasEdit) {
-    returnToCardBack({ refreshContent: false });
+    returnToCardBack();
     return;
   }
 
-  if (state.needsQueueRebuildOnToday || getEffectiveTodayStr() !== state.todayStr) {
-    rebuildQueueFromWords();
-    return;
-  }
-
-  showView(state.dueQueue.length === 0 ? 'done-view' : 'review-view');
-  renderTopbar();
-  updateUndoUI();
+  restoreReviewView();
 }
 
 function openTodayView() {
@@ -1174,7 +1213,7 @@ function handleWordFormCancel() {
     showDiscardBanner('cancel');
     return;
   }
-  returnToCardBack({ refreshContent: false });
+  returnToCardBack();
 }
 
 function handleConfirmDiscard() {
@@ -1183,7 +1222,7 @@ function handleConfirmDiscard() {
   if (action === 'add') {
     enterAddMode();
   } else {
-    returnToCardBack({ refreshContent: false });
+    returnToCardBack();
   }
 }
 
@@ -1202,19 +1241,24 @@ function handleWordFormSubmit(e) {
   clearWordFormError();
   hideDiscardBanner();
 
+  const isEdit = state.wordFormMode === 'edit';
   const formValues = readWordFormValues();
   const cleanedWord = cleanWordText(formValues.word);
   if (!cleanedWord) {
-    showWordFormError('請輸入單字');
+    if (!isEdit && Date.now() < state.addSaveGuardUntil) {
+      return;
+    }
+    showWordFormError('請輸入單字', { focusWord: true });
     return;
   }
 
-  const isEdit = state.wordFormMode === 'edit';
-  const duplicate = findDuplicateWord(state.words, cleanedWord, {
-    excludeId: isEdit ? state.editingWordId : null,
-  });
+  const shouldCheckDuplicate = !isEdit
+    || normalizeWordForCompare(cleanedWord) !== normalizeWordForCompare(state.editingOriginalSnapshot?.word);
+  const duplicate = shouldCheckDuplicate
+    ? findDuplicateWord(state.words, cleanedWord, { excludeId: isEdit ? state.editingWordId : null })
+    : null;
   if (duplicate) {
-    showWordFormError(formatDuplicateMessage(duplicate));
+    showWordFormError(formatDuplicateMessage(duplicate), { focusWord: true });
     return;
   }
 
@@ -1242,11 +1286,13 @@ function handleWordFormSubmit(e) {
       applyWordUpdateInMemory(newWord);
       saveCachedWords(state.words, mode);
 
-      // 清空欄位與草稿並留在新增畫面，方便連續新增
+      // 清空欄位與本機草稿並留在新增畫面，方便連續新增
       const keepExpanded = Boolean(
         el['word-form-more-fields'] && !el['word-form-more-fields'].classList.contains('hidden'),
       );
+      clearAddDraft(mode);
       state.addDraft = { ...createEmptyAddDraft(), moreExpanded: keepExpanded };
+      state.addSaveGuardUntil = Date.now() + ADD_SAVE_GUARD_MS;
       applyAddDraftToDom();
 
       updateSyncIndicator();
@@ -1274,7 +1320,7 @@ function handleWordFormSubmit(e) {
     );
 
     if (!changed) {
-      returnToCardBack({ refreshContent: false });
+      returnToCardBack();
       return;
     }
 
@@ -1296,7 +1342,7 @@ function handleWordFormSubmit(e) {
     saveCachedWords(state.words, mode);
     updateSyncIndicator();
 
-    returnToCardBack({ refreshContent: true });
+    returnToCardBack();
     showToast(`已更新「${editedWord.word}」`);
 
     if (mode === 'github') {
@@ -1381,6 +1427,7 @@ function bindSwipeGestures() {
 
   el.flashcard.addEventListener('touchstart', (e) => {
     if (e.touches.length !== 1 || state.isAnimating) return;
+    if (Date.now() < state.reviewInputGuardUntil) return;
     if (e.target && typeof e.target.closest === 'function' && e.target.closest('button')) return;
     startX = e.touches[0].clientX;
     startY = e.touches[0].clientY;
@@ -1560,7 +1607,13 @@ function bindEvents() {
       return;
     }
     const ok = await syncNow({ silent: false });
-    if (ok && getCurrentMode() === 'github') rebuildQueueFromWords();
+    if (ok && getCurrentMode() === 'github') {
+      if (getActiveViewId() === 'word-form-view') {
+        state.needsQueueRebuildOnToday = true;
+      } else {
+        rebuildQueueFromWords();
+      }
+    }
   });
 
   // 頂部同步與設定

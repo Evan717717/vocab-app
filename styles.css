@@ -442,12 +442,14 @@ textarea {
   flex: 1;
   display: flex;
   align-items: stretch;
-  min-height: 240px;
-  max-height: calc(100dvh - 295px);
+  min-height: 200px;
+  max-height: calc(100dvh - 268px - max(10px, env(safe-area-inset-top)) - max(10px, env(safe-area-inset-bottom)));
 }
 
 .flashcard {
   width: 100%;
+  min-height: 0;
+  max-height: 100%;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
@@ -665,6 +667,7 @@ textarea {
 
 .back-scroll {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding-top: 14px;
   display: flex;
