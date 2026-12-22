@@ -15,13 +15,13 @@
 
 ## 當前焦點
 
-- 目前任務：.ai/tasks/T-001.md（DRAFT，待匯入資料完成後轉 READY）
+- 目前任務：.ai/tasks/T-001.md（READY，已開 GitHub Issue）
 - 最新交接：無
-- 待使用者：從 Notion 匯出 VCB 的 CSV
-- 下一個具體動作：資料匯入 vocab-data → T-001 開成 GitHub Issue 交給 Jules
+- 待使用者：安裝 Jules GitHub App；確認 33 組重複（vocab-data/IMPORT-REPORT.md）
+- 下一個具體動作：Jules App 裝好後，在 T-001 的 Issue 加 jules 標籤
 
 ## 任務索引
 
 | 任務 ID | 目的 | 狀態 | 持有人 | 任務檔 |
 |---|---|---|---|---|
-| T-001 | 今日複習卡片 + 記得／忘了 + 發音 + 讀取 vocab-data | DRAFT | 未指派 | .ai/tasks/T-001.md |
+| T-001 | 今日複習卡片 + 記得／忘了 + 發音 + 讀取 vocab-data | READY | 待 Jules | .ai/tasks/T-001.md |

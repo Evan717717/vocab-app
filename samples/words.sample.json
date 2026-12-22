@@ -1,0 +1,5 @@
+[
+ {"id": "sample00001", "word": "subsidy", "pos": ["n."], "meaning": "補助金", "example": "The farm gets a government subsidy.", "similar": "", "note": "", "detail": "", "images": [], "level": 3, "due": "2027-01-08", "lastReviewed": null, "legacyErrorDate": null, "createdAt": null, "updatedAt": "2027-01-01T00:00:00+08:00", "notionId": null},
+ {"id": "sample00002", "word": "foible", "pos": ["n."], "meaning": "小毛病", "example": "Everyone has a few foibles.", "similar": "", "note": "", "detail": "", "images": [], "level": 6, "due": "2027-01-01", "lastReviewed": null, "legacyErrorDate": null, "createdAt": null, "updatedAt": "2027-01-01T00:00:00+08:00", "notionId": null},
+ {"id": "sample00003", "word": "affection", "pos": ["n."], "meaning": "喜愛", "example": "She has great affection for her dog.", "similar": "", "note": "", "detail": "", "images": [], "level": 10, "due": "2026-12-01", "lastReviewed": null, "legacyErrorDate": null, "createdAt": null, "updatedAt": "2027-01-01T00:00:00+08:00", "notionId": null}
+]

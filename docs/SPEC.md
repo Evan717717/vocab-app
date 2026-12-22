@@ -171,18 +171,21 @@ GitHub 的限制對個人使用足夠：用個人權杖每小時可以呼叫 5,0
 | `example` | 字串 | 例句；多句用 `\n` 分隔 | 例句 |
 | `similar` | 字串 | 易混淆單字/相似詞 | 易混淆單字/相似詞 |
 | `note` | 字串 | 備註說明，保留 Markdown 粗體與紅字標記 | 備註說明/輔助理解 |
+| `detail` | 字串（Markdown） | Notion 頁面內的延伸說明，例如對照表、記憶法 | 頁面內文 |
+| `images` | 字串陣列 | 圖片路徑，檔案在 `vocab-data/images/` | 頁面附圖 |
 | `level` | 整數 1～10 | 等級 | 等級 |
-| `due` | 日期 YYYY-MM-DD | 下次複習日 | 錯誤日期 + 該等級累計天數（保留原本到期日） |
+| `due` | 日期 YYYY-MM-DD 或 null | 下次複習日；等級 1 為 null（不排程） | 錯誤日期 + 該等級累計天數（保留原本到期日） |
 | `lastReviewed` | 日期或 null | 最後一次複習 | 無，匯入時為 null |
 | `legacyErrorDate` | 日期或 null | Notion 原本的錯誤日期，只留存參考 | ❎錯誤日期 |
-| `createdAt` / `updatedAt` | 時間 | 建立與最後修改時間；同步衝突以 `updatedAt` 新的為準 | 建立時間 |
+| `createdAt` / `updatedAt` | 時間 | 建立與最後修改時間；同步衝突以 `updatedAt` 新的為準 | Notion 匯出沒有建立時間，匯入的字 `createdAt` 為 null |
 | `notionId` | 字串 | Notion 頁面代碼，方便追查 | 頁面 URL |
 
 匯入清理規則：
 
 - 單字是空白的列刪除。
 - 單字是日期格式（例如 `2024/10/01`，Notion 裡的分隔列）刪除。
-- 同一個單字出現兩次以上：保留資料最完整的那筆，其他列進清單給 Evan 確認後再刪。
+- 同一個單字出現兩次以上：保留資料最完整的那筆，其他放進 `vocab-data/pending-duplicates.json`，Evan 確認後再刪或合併。
+- 2026-12-22 實際匯入結果見 `vocab-data/IMPORT-REPORT.md`：2,961 筆匯入、33 組待確認重複、46 筆刪除。
 - 沒有等級或沒有日期的字：等級設 2，`due` 設匯入當天。
 - 粗體、底線、紅字等格式：單字欄位去掉，備註欄位轉成 Markdown（`**粗體**`、`==重點==`）。
 
