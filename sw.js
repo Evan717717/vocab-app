@@ -1,10 +1,11 @@
-const CACHE_NAME = 'vocab-app-shell-v5';
+const CACHE_NAME = 'vocab-app-shell-v6';
 const SHELL_ASSETS = [
   './',
   './index.html',
   './styles.css',
   './manifest.webmanifest',
   './js/app.js',
+  './js/plant.js',
   './js/scheduler.js',
   './js/word-form.js',
   './js/autofill.js',
