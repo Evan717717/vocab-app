@@ -2888,4 +2888,172 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
+/* ---------- T-012：一次看一個意思與目標單字淡底色標示 ---------- */
+
+:root {
+  --target-word-bg: #dff0e5;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --target-word-bg: #23473e;
+  }
+}
+
+.front-sense-count {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--sub);
+  background: var(--soft);
+  padding: 3px 12px;
+  border-radius: 999px;
+}
+
+.sense-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sense-nav-label {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--sub);
+}
+
+.sense-nav-label:focus {
+  outline: none;
+}
+
+.sense-nav-label:focus-visible {
+  outline: 2px solid var(--go);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.sense-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sense-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1.5px solid var(--line);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background var(--anim-duration) ease, color var(--anim-duration) ease, border-color var(--anim-duration) ease;
+}
+
+.sense-tab-btn[aria-pressed="true"] {
+  background: var(--go);
+  color: var(--go-ink);
+  border-color: var(--go);
+}
+
+.sense-tab-btn:focus-visible {
+  outline: 2px solid var(--go);
+  outline-offset: 2px;
+}
+
+.senses-pending-hint {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--sub);
+  line-height: 1.4;
+}
+
+.sense-reveal-btn {
+  width: 100%;
+  min-height: 52px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1.5px dashed var(--go);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  line-height: 1.45;
+  text-align: center;
+  cursor: pointer;
+  transition: transform var(--anim-duration) ease, background var(--anim-duration) ease;
+}
+
+.sense-reveal-btn:active {
+  transform: scale(0.98);
+}
+
+.sense-reveal-btn:focus-visible {
+  outline: 2px solid var(--go);
+  outline-offset: 2px;
+}
+
+.meaning-text:focus {
+  outline: none;
+}
+
+.meaning-text:focus-visible {
+  outline: 2px solid var(--go);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+.sense-next-wrap {
+  display: flex;
+}
+
+.sense-next-btn {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 16px;
+  border-radius: 14px;
+  border: 1.5px solid var(--line);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform var(--anim-duration) ease, background var(--anim-duration) ease;
+}
+
+.sense-next-btn:active {
+  transform: scale(0.98);
+}
+
+.sense-next-btn:focus-visible {
+  outline: 2px solid var(--go);
+  outline-offset: 2px;
+}
+
+/* 例句中本卡片目標單字（含變化形）的淡底色標示，與 .selected 黃底綠框明確區隔（T-012 F） */
+.example-word-btn.target-word {
+  background: var(--target-word-bg);
+  color: var(--ink);
+}
+
+.example-word-btn.target-word.selected {
+  background: var(--mark-bg);
+  color: var(--mark-text);
+  box-shadow: inset 0 0 0 1.5px var(--go);
+}
+
+.example-word-btn.target-word.range-anchor {
+  background: var(--mark-bg);
+  color: var(--mark-text);
+  outline: 1.5px dashed var(--go);
+  outline-offset: -1.5px;
+}
+
+
 
