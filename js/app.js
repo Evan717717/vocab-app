@@ -67,6 +67,11 @@ import {
   tokenizeExampleLine,
 } from './word-lookup.js';
 import {
+  createSentenceNotesManager,
+  findNotePhrasesAtWord,
+  findNotePhrasesInChunk,
+} from './sentence-notes.js';
+import {
   clampPlantLevel,
   computeDoneGardenData,
   computeFrontWordFontSizePx,
@@ -251,6 +256,40 @@ const state = {
 let modeLoadSeq = 0;
 let activeTokenSaveSeq = 0;
 const audioManager = createAudioManager();
+const notesManager = createSentenceNotesManager();
+
+function prefetchUpcomingNotes() {
+  const mode = getCurrentMode();
+  if (mode === 'demo') return;
+  const token = getToken();
+  if (!token || !Array.isArray(state.dueQueue) || state.dueQueue.length === 0) return;
+  const targetCardId = state.dueQueue[0]?.id || null;
+  notesManager.prefetchCards(state.dueQueue, {
+    token,
+    mode,
+    onUpdated: () => {
+      if (
+        getCurrentMode() === 'github'
+        && targetCardId
+        && state.dueQueue[0]?.id === targetCardId
+        && state.renderedCardId === targetCardId
+      ) {
+        refreshCurrentCardExampleNotes();
+      }
+    },
+  }).catch(() => {});
+}
+
+function refreshNotesManifestAndPrefetch(token) {
+  if (!token || getCurrentMode() !== 'github') return;
+  notesManager.refreshManifest(token)
+    .then(() => {
+      if (getCurrentMode() === 'github' && getToken() === token) {
+        prefetchUpcomingNotes();
+      }
+    })
+    .catch(() => {});
+}
 
 function hasValidActiveModeLoad() {
   return Boolean(
@@ -810,9 +849,14 @@ async function runExampleTranslation() {
   }
   renderExampleTranslationBox([], { loading: true });
 
+  const mode = getCurrentMode();
   const outcome = await translateExampleText(exampleSnapshot, {
     signal: controller.signal,
-    getCached: getCachedExampleTranslation,
+    getCached: (line) => {
+      const note = notesManager.getNoteSync(line, mode);
+      if (note && note.zh) return note.zh;
+      return getCachedExampleTranslation(line);
+    },
     setCached: saveCachedExampleTranslation,
   });
 
@@ -865,6 +909,13 @@ function clearExampleWordHighlights() {
       btn.classList.remove('selected', 'range-anchor');
       btn.setAttribute('aria-pressed', 'false');
     }
+    if (lineObj.chunkButtons) {
+      for (const cBtn of lineObj.chunkButtons.values()) {
+        cBtn.classList.remove('selected');
+        cBtn.setAttribute('aria-pressed', 'false');
+      }
+    }
+    lineObj.selectedChunkIndex = null;
   }
 }
 
@@ -1120,11 +1171,30 @@ async function runWordLookup(lineIndex, wordIndex, triggerEl = null) {
   if (!body) return;
   body.innerHTML = '';
 
-  const phrases = phraseRes.ok ? phraseRes.phrases : [];
+  const notePhrases = findNotePhrasesAtWord(lineObj.tokens, lineObj.note, wordIndex);
+  const dictPhrases = phraseRes.ok ? phraseRes.phrases : [];
   const wordEntries = wordRes.entries || [];
 
-  // 1. 先列片語（最多 3 個，長的在前）
-  for (const ph of phrases) {
+  const shownPhraseKeys = new Set();
+
+  // 1a. 事先寫好的片語排在字典結果前面（T-011 #3 / AC-03）
+  for (const np of notePhrases) {
+    const key = normalizeWordForCompare(np.base);
+    if (key) shownPhraseKeys.add(key);
+    body.appendChild(createLookupEntryElement({
+      word: np.base,
+      pos: ['片語'],
+      meaning: np.zh,
+      isPhrase: true,
+      tagLabel: '片語',
+      surfaceWord: np.parts.join(' '),
+      exampleLine: lineObj.rawLine,
+    }));
+  }
+
+  // 1b. 再列內建字典片語（最多 3 個，長的在前，排除重複）
+  for (const ph of dictPhrases) {
+    if (shownPhraseKeys.has(normalizeWordForCompare(ph.word))) continue;
     body.appendChild(createLookupEntryElement({
       word: ph.word,
       pos: ph.pos,
@@ -1149,7 +1219,7 @@ async function runWordLookup(lineIndex, wordIndex, triggerEl = null) {
   }
 
   // 3. 查無單字或字典讀取失敗時
-  if (phrases.length === 0 && wordEntries.length === 0) {
+  if (notePhrases.length === 0 && dictPhrases.length === 0 && wordEntries.length === 0) {
     const msg = document.createElement('p');
     if (!wordRes.ok) {
       msg.className = 'lookup-message error';
@@ -1400,9 +1470,455 @@ function handleExampleWordClick(lineIndex, wordIndex, btnEl) {
   runWordLookup(lineIndex, wordIndex, btnEl);
 }
 
+function renderExampleLineSentence(lineObj, lineIndex) {
+  const { sentenceEl, tokens, note, isSplit } = lineObj;
+  sentenceEl.innerHTML = '';
+  lineObj.wordButtons.clear();
+  lineObj.chunkButtons.clear();
+
+  if (isSplit && note && Array.isArray(note.chunks) && note.chunks.length >= 2) {
+    note.chunks.forEach((chunk, chunkIndex) => {
+      if (chunkIndex > 0) {
+        const sep = document.createElement('span');
+        sep.className = 'example-chunk-sep';
+        sep.setAttribute('aria-hidden', 'true');
+        sep.textContent = '/';
+        sentenceEl.appendChild(sep);
+      }
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'example-chunk-btn';
+      btn.textContent = chunk.en;
+      btn.dataset.lineIndex = String(lineIndex);
+      btn.dataset.chunkIndex = String(chunkIndex);
+      btn.dataset.chunkType = chunk.type;
+      const isSelected = lineObj.selectedChunkIndex === chunkIndex;
+      if (isSelected) btn.classList.add('selected');
+      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        handleExampleChunkClick(lineIndex, chunkIndex, btn);
+      });
+      lineObj.chunkButtons.set(chunkIndex, btn);
+      sentenceEl.appendChild(btn);
+    });
+    return;
+  }
+
+  for (const tok of tokens) {
+    if (tok.type === 'word') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'example-word-btn';
+      btn.textContent = tok.text;
+      btn.dataset.lineIndex = String(lineIndex);
+      btn.dataset.wordIndex = String(tok.wordIndex);
+      btn.setAttribute('aria-pressed', 'false');
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        handleExampleWordClick(lineIndex, tok.wordIndex, btn);
+      });
+      lineObj.wordButtons.set(tok.wordIndex, btn);
+      sentenceEl.appendChild(btn);
+    } else {
+      const sep = document.createElement('span');
+      sep.className = 'example-sep';
+      sep.textContent = tok.text;
+      sentenceEl.appendChild(sep);
+    }
+  }
+}
+
+async function runSingleWordFromChunk(wordText, rawLine, triggerEl = null) {
+  const currentCard = state.dueQueue[0];
+  if (!currentCard) return;
+
+  if (state.lookupAbortController) {
+    try { state.lookupAbortController.abort(); } catch { /* ignore */ }
+    state.lookupAbortController = null;
+  }
+  stopAllAudio();
+  const reqSeq = ++state.lookupRequestSeq;
+  const controller = new AbortController();
+  state.lookupAbortController = controller;
+  state.lookupOpen = true;
+  state.lookupCardId = currentCard.id;
+  state.lookupPhraseSelecting = false;
+
+  showLookupPanelShell({
+    title: wordText,
+    showPhraseBtn: false,
+  });
+  renderLookupMessage('正在查詢字典…');
+
+  const wordRes = await lookupSingleWord(wordText, { signal: controller.signal });
+  if (!isLookupRequestCurrent(reqSeq, controller, currentCard.id)) {
+    return;
+  }
+  state.lookupAbortController = null;
+
+  const body = el['lookup-panel-body'];
+  if (!body) return;
+  body.innerHTML = '';
+
+  const wordEntries = wordRes.entries || [];
+  for (const entry of wordEntries) {
+    body.appendChild(createLookupEntryElement({
+      word: entry.word,
+      pos: entry.pos,
+      meaning: entry.meaning,
+      isPhrase: false,
+      surfaceWord: wordText,
+      exampleLine: rawLine,
+    }));
+  }
+
+  if (wordEntries.length === 0) {
+    const msg = document.createElement('p');
+    if (!wordRes.ok) {
+      msg.className = 'lookup-message error';
+      msg.textContent = formatLookupErrorMessage(wordRes.reason);
+    } else {
+      msg.className = 'lookup-message';
+      msg.textContent = '內建字典沒有這個字';
+    }
+    body.appendChild(msg);
+
+    body.appendChild(createLookupEntryElement({
+      word: wordRes.lookupKey || wordText,
+      pos: [],
+      meaning: '',
+      isPhrase: false,
+      surfaceWord: wordText,
+      exampleLine: rawLine,
+    }));
+  }
+  scrollLookupTargetIntoView(triggerEl);
+}
+
+function handleExampleChunkClick(lineIndex, chunkIndex, chunkBtn) {
+  if (Date.now() < state.suppressWordClickUntil) return;
+  if (!state.isFlipped || getActiveViewId() !== 'review-view') return;
+  const currentCard = state.dueQueue[0];
+  const lineObj = state.lookupExampleLines[lineIndex];
+  const chunk = lineObj?.note?.chunks?.[chunkIndex];
+  if (!currentCard || !lineObj || !chunk) return;
+
+  if (state.lookupAbortController) {
+    try { state.lookupAbortController.abort(); } catch { /* ignore */ }
+    state.lookupAbortController = null;
+  }
+  stopAllAudio();
+  state.lookupRequestSeq += 1;
+  state.lookupOpen = true;
+  state.lookupCardId = currentCard.id;
+  state.lookupLineIndex = lineIndex;
+  state.lookupStartWordIndex = null;
+  state.lookupEndWordIndex = null;
+  state.lookupPhraseSelecting = false;
+  state.lookupLastTriggerEl = chunkBtn;
+
+  clearExampleWordHighlights();
+  lineObj.selectedChunkIndex = chunkIndex;
+  chunkBtn.classList.add('selected');
+  chunkBtn.setAttribute('aria-pressed', 'true');
+
+  showLookupPanelShell({
+    title: chunk.en,
+    showPhraseBtn: false,
+  });
+
+  const body = el['lookup-panel-body'];
+  if (!body) return;
+  body.innerHTML = '';
+
+  const head = document.createElement('div');
+  head.className = 'lookup-entry-head';
+  const typeTag = document.createElement('span');
+  const isPhraseChunk = chunk.type === 'phrase';
+  typeTag.className = isPhraseChunk ? 'lookup-type-tag phrase-tag' : 'lookup-type-tag grammar-tag';
+  typeTag.textContent = isPhraseChunk ? '片語' : '文法';
+  head.appendChild(typeTag);
+  body.appendChild(head);
+
+  if (chunk.zh) {
+    const zhEl = document.createElement('p');
+    zhEl.className = 'lookup-chunk-zh';
+    zhEl.textContent = chunk.zh;
+    body.appendChild(zhEl);
+  }
+
+  if (chunk.why) {
+    const whyEl = document.createElement('p');
+    whyEl.className = 'lookup-chunk-why';
+    whyEl.textContent = chunk.why;
+    body.appendChild(whyEl);
+  }
+
+  // 該段含事先寫好的 phrases 時，列出原形與中文並可加入單字卡（T-011 #2 / AC-04）
+  const chunkPhrases = findNotePhrasesInChunk(lineObj.tokens, lineObj.note, chunkIndex);
+  for (const np of chunkPhrases) {
+    body.appendChild(createLookupEntryElement({
+      word: np.base,
+      pos: ['片語'],
+      meaning: np.zh,
+      isPhrase: true,
+      tagLabel: '片語',
+      surfaceWord: np.parts.join(' '),
+      exampleLine: lineObj.rawLine,
+    }));
+  }
+
+  // 面板內該段的單字仍可點來查（T-011 #2）
+  const chunkWordTokens = tokenizeExampleLine(chunk.en).filter((t) => t.type === 'word');
+  if (chunkWordTokens.length > 0) {
+    const wordsRow = document.createElement('div');
+    wordsRow.className = 'lookup-chunk-words';
+    const label = document.createElement('span');
+    label.className = 'lookup-chunk-words-label';
+    label.textContent = '查單字：';
+    wordsRow.appendChild(label);
+    for (const wt of chunkWordTokens) {
+      const wBtn = document.createElement('button');
+      wBtn.type = 'button';
+      wBtn.className = 'lookup-chunk-word-btn';
+      wBtn.textContent = wt.text;
+      wBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        runSingleWordFromChunk(wt.text, lineObj.rawLine, chunkBtn);
+      });
+      wordsRow.appendChild(wBtn);
+    }
+    body.appendChild(wordsRow);
+  }
+
+  scrollLookupTargetIntoView(chunkBtn);
+}
+
+function renderExampleLineGrammar(lineObj) {
+  const { grammarEl, note, grammarOpen } = lineObj;
+  if (!grammarEl) return;
+  grammarEl.innerHTML = '';
+  const items = note && Array.isArray(note.grammar) ? note.grammar : [];
+  if (!grammarOpen || items.length === 0) {
+    grammarEl.classList.add('hidden');
+    return;
+  }
+  const list = document.createElement('ul');
+  list.className = 'example-grammar-list';
+  for (const g of items) {
+    const li = document.createElement('li');
+    li.textContent = g;
+    list.appendChild(li);
+  }
+  grammarEl.appendChild(list);
+  grammarEl.classList.remove('hidden');
+}
+
+function renderExampleLineTranslation(lineObj, { loading = false, result = null } = {}) {
+  const { translationEl, translationOpen } = lineObj;
+  if (!translationEl) return;
+  translationEl.innerHTML = '';
+  if (!translationOpen) {
+    translationEl.classList.add('hidden');
+    return;
+  }
+  if (loading) {
+    const p = document.createElement('p');
+    p.className = 'translation-line';
+    p.textContent = '正在翻譯例句…';
+    translationEl.appendChild(p);
+    translationEl.classList.remove('hidden');
+    return;
+  }
+  if (!result) {
+    translationEl.classList.add('hidden');
+    return;
+  }
+  if (result.ok) {
+    if (result.isMachine) {
+      const badge = document.createElement('span');
+      badge.className = 'translation-badge';
+      badge.textContent = '機器翻譯';
+      translationEl.appendChild(badge);
+    }
+    const p = document.createElement('p');
+    p.className = 'translation-line';
+    p.textContent = result.text;
+    translationEl.appendChild(p);
+  } else {
+    const p = document.createElement('p');
+    p.className = 'translation-error';
+    p.textContent = result.message || '翻譯暫時無法使用，請稍後重試';
+    translationEl.appendChild(p);
+  }
+  translationEl.classList.remove('hidden');
+}
+
+async function handleToggleLineTranslation(lineObj, btnEl) {
+  if (lineObj.translationOpen) {
+    lineObj.translationOpen = false;
+    lineObj.translationReqSeq += 1;
+    if (lineObj.translationAbort) {
+      try { lineObj.translationAbort.abort(); } catch { /* ignore */ }
+      lineObj.translationAbort = null;
+    }
+    btnEl.setAttribute('aria-expanded', 'false');
+    renderExampleLineTranslation(lineObj);
+    return;
+  }
+
+  const currentCard = state.dueQueue[0];
+  if (!currentCard) return;
+
+  lineObj.translationOpen = true;
+  btnEl.setAttribute('aria-expanded', 'true');
+
+  // 有事先寫好的中文就直接顯示，不呼叫 MyMemory（T-011 #5 / AC-05）
+  if (lineObj.note && lineObj.note.zh) {
+    renderExampleLineTranslation(lineObj, {
+      result: { ok: true, text: lineObj.note.zh, isMachine: false },
+    });
+    return;
+  }
+
+  // 沒有寫好的中文，走原本的快取與 MyMemory 流程
+  const cached = getCachedExampleTranslation(lineObj.rawLine);
+  if (typeof cached === 'string' && cached.trim()) {
+    renderExampleLineTranslation(lineObj, {
+      result: { ok: true, text: cached, isMachine: true },
+    });
+    return;
+  }
+
+  const reqSeq = ++lineObj.translationReqSeq;
+  const cardId = currentCard.id;
+  const controller = new AbortController();
+  lineObj.translationAbort = controller;
+  renderExampleLineTranslation(lineObj, { loading: true });
+
+  const tr = await translateSingleSentence(lineObj.rawLine, { signal: controller.signal });
+  if (
+    reqSeq !== lineObj.translationReqSeq
+    || controller.signal.aborted
+    || !lineObj.translationOpen
+    || state.dueQueue[0]?.id !== cardId
+    || getActiveViewId() !== 'review-view'
+  ) {
+    return;
+  }
+  lineObj.translationAbort = null;
+
+  if (tr.ok) {
+    try {
+      saveCachedExampleTranslation(lineObj.rawLine, tr.text);
+    } catch {
+      // ignore
+    }
+    renderExampleLineTranslation(lineObj, {
+      result: { ok: true, text: tr.text, isMachine: true },
+    });
+  } else {
+    renderExampleLineTranslation(lineObj, {
+      result: { ok: false, message: tr.message || '翻譯暫時無法使用，請稍後重試' },
+    });
+  }
+}
+
+function renderExampleLineActions(lineObj, lineIndex) {
+  const { actionsEl, note } = lineObj;
+  if (!actionsEl) return;
+  actionsEl.innerHTML = '';
+
+  const hasChunks = Boolean(note && Array.isArray(note.chunks) && note.chunks.length >= 2);
+  const hasGrammar = Boolean(note && Array.isArray(note.grammar) && note.grammar.length > 0);
+  const hasNoteZh = Boolean(note && note.zh);
+
+  if (hasChunks) {
+    const splitBtn = document.createElement('button');
+    splitBtn.type = 'button';
+    splitBtn.className = 'example-note-btn example-split-btn';
+    splitBtn.textContent = '拆句子';
+    splitBtn.setAttribute('aria-expanded', lineObj.isSplit ? 'true' : 'false');
+    splitBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      lineObj.isSplit = !lineObj.isSplit;
+      splitBtn.setAttribute('aria-expanded', lineObj.isSplit ? 'true' : 'false');
+      if (state.lookupOpen && state.lookupLineIndex === lineIndex) {
+        closeWordLookupPanel({ stopAudio: true });
+      }
+      renderExampleLineSentence(lineObj, lineIndex);
+    });
+    actionsEl.appendChild(splitBtn);
+  }
+
+  if (hasGrammar) {
+    const grammarBtn = document.createElement('button');
+    grammarBtn.type = 'button';
+    grammarBtn.className = 'example-note-btn example-grammar-btn';
+    grammarBtn.textContent = '文法';
+    grammarBtn.setAttribute('aria-expanded', lineObj.grammarOpen ? 'true' : 'false');
+    grammarBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      lineObj.grammarOpen = !lineObj.grammarOpen;
+      grammarBtn.setAttribute('aria-expanded', lineObj.grammarOpen ? 'true' : 'false');
+      renderExampleLineGrammar(lineObj);
+    });
+    actionsEl.appendChild(grammarBtn);
+  }
+
+  // 只要這一行有任何說明（拆句、文法或寫好的整句翻譯）或多行例句時，提供每行獨立的「整句翻譯」並放在最後（T-011 #0, #5）
+  if (hasChunks || hasGrammar || hasNoteZh || state.lookupExampleLines.length > 1) {
+    const trBtn = document.createElement('button');
+    trBtn.type = 'button';
+    trBtn.className = 'example-note-btn example-line-translate-btn';
+    trBtn.textContent = '整句翻譯';
+    trBtn.setAttribute('aria-expanded', lineObj.translationOpen ? 'true' : 'false');
+    trBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      handleToggleLineTranslation(lineObj, trBtn);
+    });
+    actionsEl.appendChild(trBtn);
+  }
+
+  actionsEl.classList.toggle('hidden', actionsEl.children.length === 0);
+}
+
+function refreshCurrentCardExampleNotes() {
+  const mode = getCurrentMode();
+  state.lookupExampleLines.forEach((lineObj, lineIndex) => {
+    const latestNote = notesManager.getNoteSync(lineObj.rawLine, mode);
+    const prevHasChunks = Boolean(lineObj.note?.chunks?.length >= 2);
+    const nextHasChunks = Boolean(latestNote?.chunks?.length >= 2);
+    lineObj.note = latestNote;
+    if (lineObj.isSplit && !nextHasChunks) {
+      lineObj.isSplit = false;
+      renderExampleLineSentence(lineObj, lineIndex);
+    } else if (prevHasChunks !== nextHasChunks) {
+      renderExampleLineActions(lineObj, lineIndex);
+    } else {
+      renderExampleLineActions(lineObj, lineIndex);
+    }
+    if (lineObj.grammarOpen) {
+      renderExampleLineGrammar(lineObj);
+    }
+  });
+}
+
+function abortAllLineTranslations() {
+  for (const lineObj of state.lookupExampleLines) {
+    lineObj.translationReqSeq += 1;
+    if (lineObj.translationAbort) {
+      try { lineObj.translationAbort.abort(); } catch { /* ignore */ }
+      lineObj.translationAbort = null;
+    }
+  }
+}
+
 function renderBackExample(word) {
   const container = el['back-example'];
   if (!container) return;
+  abortAllLineTranslations();
   container.innerHTML = '';
   state.lookupExampleLines = [];
 
@@ -1418,10 +1934,13 @@ function renderBackExample(word) {
     container.textContent = exampleText;
   }
 
+  const mode = getCurrentMode();
   const rawLines = splitExampleRawLines(exampleText);
+  const lineObjs = [];
+
   rawLines.forEach((rawLine, lineIndex) => {
     const tokens = tokenizeExampleLine(rawLine);
-    const wordButtons = new Map();
+    const note = notesManager.getNoteSync(rawLine, mode);
 
     const lineBlock = document.createElement('div');
     lineBlock.className = 'example-line-block';
@@ -1430,39 +1949,47 @@ function renderBackExample(word) {
     const sentenceEl = document.createElement('div');
     sentenceEl.className = 'example-line-sentence';
 
-    for (const tok of tokens) {
-      if (tok.type === 'word') {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'example-word-btn';
-        btn.textContent = tok.text;
-        btn.dataset.lineIndex = String(lineIndex);
-        btn.dataset.wordIndex = String(tok.wordIndex);
-        btn.setAttribute('aria-pressed', 'false');
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          handleExampleWordClick(lineIndex, tok.wordIndex, btn);
-        });
-        wordButtons.set(tok.wordIndex, btn);
-        sentenceEl.appendChild(btn);
-      } else {
-        const sep = document.createElement('span');
-        sep.className = 'example-sep';
-        sep.textContent = tok.text;
-        sentenceEl.appendChild(sep);
-      }
-    }
+    const actionsEl = document.createElement('div');
+    actionsEl.className = 'example-line-actions example-notes-bar hidden';
 
-    lineBlock.appendChild(sentenceEl);
-    container.appendChild(lineBlock);
+    const grammarEl = document.createElement('div');
+    grammarEl.className = 'example-grammar-box hidden';
 
-    state.lookupExampleLines.push({
+    const translationEl = document.createElement('div');
+    translationEl.className = 'example-line-translation hidden';
+
+    const lineObj = {
       rawLine,
       tokens,
-      wordButtons,
+      note,
+      isSplit: false,
+      selectedChunkIndex: null,
+      grammarOpen: false,
+      translationOpen: false,
+      translationReqSeq: 0,
+      translationAbort: null,
+      wordButtons: new Map(),
+      chunkButtons: new Map(),
       lineBlock,
       sentenceEl,
-    });
+      actionsEl,
+      grammarEl,
+      translationEl,
+    };
+
+    renderExampleLineSentence(lineObj, lineIndex);
+    lineBlock.appendChild(sentenceEl);
+    lineBlock.appendChild(actionsEl);
+    lineBlock.appendChild(grammarEl);
+    lineBlock.appendChild(translationEl);
+    container.appendChild(lineBlock);
+
+    lineObjs.push(lineObj);
+  });
+
+  state.lookupExampleLines = lineObjs;
+  lineObjs.forEach((lineObj, lineIndex) => {
+    renderExampleLineActions(lineObj, lineIndex);
   });
 
   el['back-example-section']?.classList.remove('hidden');
@@ -1560,8 +2087,9 @@ function renderCardContent(word, { grow = false } = {}) {
   el['back-speak-word-btn'].classList.toggle('hidden', !speechOk);
   el['back-speak-example-btn'].classList.toggle('hidden', !speechOk);
 
-  // 預先下載目前與接下來 3 張卡片的單字與例句錄音
+  // 預先下載目前與接下來 3 張卡片的單字與例句錄音、以及例句拆句說明（非阻塞）
   prefetchUpcomingAudio();
+  prefetchUpcomingNotes();
 }
 
 function resetCardScrollPositions() {
@@ -2004,6 +2532,7 @@ async function syncNow({ silent = false, queueIfBusy = false } = {}) {
 
     updateSyncIndicator();
     refreshDueQueueAfterSync();
+    refreshNotesManifestAndPrefetch(token);
 
     if (conflictedUndoWords.length > 0) {
       const names = conflictedUndoWords.map((c) => `「${c.word}」`).join('、');
@@ -2160,6 +2689,7 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
 
     updateSyncIndicator();
     rebuildQueueFromWords();
+    refreshNotesManifestAndPrefetch(token);
 
     if (conflictedUndoWords.length > 0) {
       const names = conflictedUndoWords.map((c) => `「${c.word}」`).join('、');
@@ -2280,7 +2810,11 @@ async function saveTokenFromSettings(token) {
     state.activeModeLoad = null;
     state.pendingInitialGithubReload = false;
 
+    const prevToken = getToken();
     saveToken(token);
+    if (prevToken && prevToken !== token) {
+      notesManager.clearCache().catch(() => {});
+    }
     saveCachedWords(words, 'github');
     state.meta.lastSyncAt = new Date().toISOString();
     state.meta.mode = 'github';
@@ -2295,6 +2829,7 @@ async function saveTokenFromSettings(token) {
 
     updateSyncIndicator();
     rebuildQueueFromWords();
+    refreshNotesManifestAndPrefetch(token);
 
     if (conflictedUndoWords.length > 0) {
       const names = conflictedUndoWords.map((c) => `「${c.word}」`).join('、');
@@ -4429,6 +4964,7 @@ function bindEvents() {
     clearToken();
     stopAllAudio();
     audioManager.clearCache().catch(() => {});
+    notesManager.clearCache().catch(() => {});
     resetExampleTranslationUI();
     cancelActiveAutofill();
     state.editAutofillState = createEmptyAutofillState();

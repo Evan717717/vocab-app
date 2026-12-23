@@ -11,6 +11,7 @@ const SHELL_ASSETS = [
   './js/word-form.js',
   './js/autofill.js',
   './js/word-lookup.js',
+  './js/sentence-notes.js',
   './js/translate.js',
   './js/storage.js',
   './js/github.js',

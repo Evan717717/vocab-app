@@ -2658,3 +2658,188 @@ textarea:focus-visible {
   }
 }
 
+/* ---------- T-011：拆句子、文法說明與整句翻譯 ---------- */
+
+.example-line-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.example-line-block + .example-line-block {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.example-line-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.example-note-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.example-note-btn[aria-expanded="true"] {
+  background: var(--go);
+  color: var(--go-ink);
+  border-color: var(--go);
+}
+
+.example-note-btn:focus-visible {
+  outline: 2px solid var(--go);
+  outline-offset: 2px;
+}
+
+.example-chunk-btn {
+  display: inline;
+  padding: 3px 6px;
+  margin: 2px 0;
+  border-radius: 8px;
+  border: 1.5px solid var(--line);
+  background: var(--soft);
+  color: var(--ink);
+  font: inherit;
+  line-height: 1.85;
+  cursor: pointer;
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.example-chunk-btn[data-chunk-type="phrase"] {
+  border-style: solid;
+  border-color: var(--go);
+}
+
+.example-chunk-btn[data-chunk-type="grammar"] {
+  border-style: dashed;
+  border-color: var(--sub);
+}
+
+.example-chunk-btn.selected {
+  background: var(--mark-bg);
+  color: var(--mark-text);
+  border-color: var(--go);
+  font-weight: 700;
+}
+
+.example-chunk-btn:focus-visible {
+  outline: 2px solid var(--go);
+  outline-offset: 2px;
+}
+
+.example-chunk-sep {
+  display: inline-block;
+  margin: 0 5px;
+  color: var(--go);
+  font-weight: 800;
+  user-select: none;
+}
+
+.example-grammar-box {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  color: var(--ink);
+  animation: fadeSlideIn var(--anim-duration) ease;
+}
+
+.example-grammar-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.example-line-translation {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  color: var(--ink);
+  animation: fadeSlideIn var(--anim-duration) ease;
+}
+
+.lookup-type-tag.grammar-tag {
+  background: var(--soft);
+  color: var(--ink);
+  border: 1.5px dashed var(--sub);
+}
+
+.lookup-chunk-zh {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+.lookup-chunk-why {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--sub);
+  line-height: 1.5;
+}
+
+.lookup-chunk-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+}
+
+.lookup-chunk-words-label {
+  font-size: 0.8125rem;
+  color: var(--sub);
+  font-weight: 700;
+}
+
+.lookup-chunk-word-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lookup-chunk-word-btn:focus-visible {
+  outline: 2px solid var(--go);
+  outline-offset: 2px;
+}
+
+

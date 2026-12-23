@@ -839,7 +839,10 @@ test('T-010 AC-09 & AC-10: 離線與字典失敗有清楚訊息、範例模式�
   const govBtn = app.el('back-example').querySelectorAll('.example-word-btn').find((b) => b.textContent === 'government');
   await govBtn.click();
   await flushMicrotasks(12);
-  const addBtn = app.el('lookup-panel-body').querySelector('.lookup-add-btn');
+  const govEntry = app.el('lookup-panel-body').querySelectorAll('.lookup-entry')
+    .find((entry) => entry.querySelector('.lookup-entry-word')?.textContent === 'government');
+  assert.ok(govEntry);
+  const addBtn = govEntry.querySelector('.lookup-add-btn');
   assert.ok(addBtn);
   await addBtn.click();
   await app.el('word-form').dispatchEvent('submit');
