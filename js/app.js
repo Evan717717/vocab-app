@@ -3218,10 +3218,17 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
 
     if (commitTokenOnSuccess) {
       const prevToken = getToken();
-      saveToken(token);
       if (prevToken && prevToken !== token) {
-        await sensesManager.clearCache();
+        await Promise.all([
+          notesManager.clearCache().catch(() => {}),
+          sensesManager.clearCache().catch(() => {}),
+        ]);
+        if (reqId !== modeLoadSeq || loadTokenEpoch !== state.tokenEpoch) {
+          return false;
+        }
+        resetSenseSessionState(null);
       }
+      saveToken(token);
     }
     state.pending = loadPendingChanges('github');
     state.undoGuards = loadUndoGuards();
@@ -3352,17 +3359,23 @@ async function saveTokenFromSettings(token) {
     }
 
     // 驗證成功：接管並使較早的讀取作廢
+    const prevToken = getToken();
+    const tokenChanged = Boolean(prevToken && prevToken !== token);
+    if (tokenChanged) {
+      await Promise.all([
+        notesManager.clearCache().catch(() => {}),
+        sensesManager.clearCache().catch(() => {}),
+      ]);
+      if (!isSaveStillValid()) {
+        return false;
+      }
+      resetSenseSessionState(null);
+    }
     modeLoadSeq += 1;
     state.activeModeLoad = null;
     state.pendingInitialGithubReload = false;
 
-    const prevToken = getToken();
     saveToken(token);
-    if (prevToken && prevToken !== token) {
-      notesManager.clearCache().catch(() => {});
-      await sensesManager.clearCache();
-      resetSenseSessionState(null);
-    }
     saveCachedWords(words, 'github');
     state.meta.lastSyncAt = new Date().toISOString();
     state.meta.mode = 'github';
@@ -4816,14 +4829,25 @@ function applyRestoredExampleStates(savedStates) {
       renderExampleLineGrammar(lineObj);
     }
     if (saved.translationOpen) {
-      lineObj.translationOpen = true;
+      let resolved = null;
       if (lineObj.note && lineObj.note.zh) {
-        lineObj.translationResult = { ok: true, text: lineObj.note.zh, isMachine: false };
+        resolved = { ok: true, text: lineObj.note.zh, isMachine: false };
       } else if (saved.translationResult) {
-        lineObj.translationResult = { ...saved.translationResult };
+        resolved = { ...saved.translationResult };
+      } else {
+        const cached = getCachedExampleTranslation(lineObj.rawLine);
+        if (typeof cached === 'string' && cached.trim()) {
+          resolved = { ok: true, text: cached, isMachine: true };
+        }
       }
-      if (lineObj.translationResult) {
+      if (resolved) {
+        lineObj.translationOpen = true;
+        lineObj.translationResult = resolved;
         renderExampleLineTranslation(lineObj, { result: lineObj.translationResult });
+      } else {
+        lineObj.translationOpen = false;
+        lineObj.translationResult = null;
+        renderExampleLineTranslation(lineObj);
       }
     }
     renderExampleLineActions(lineObj, lineIndex);
