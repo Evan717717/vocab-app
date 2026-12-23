@@ -23,6 +23,7 @@ export const DEFAULT_ERROR_COOLDOWN_MS = 60 * 1000;
 export const AUDIO_IDB_NAME = 'vocab_app_audio_v1';
 export const AUDIO_IDB_VERSION = 1;
 export const AUDIO_PENDING_CLEAR_KEY = 'vocab_app_v1_audio_pending_clear';
+export const AUDIO_PENDING_CLEAR_BEFORE_KEY = 'vocab_app_v1_audio_pending_clear_before';
 
 const MAX_MEMORY_BLOBS = 40;
 
@@ -170,13 +171,31 @@ function hasPendingAudioClear() {
   }
 }
 
-function setPendingAudioClear(pending) {
+function getPendingAudioClearBefore() {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(AUDIO_PENDING_CLEAR_BEFORE_KEY);
+    if (!raw) return null;
+    const ts = Number(raw);
+    return Number.isFinite(ts) && ts > 0 ? ts : null;
+  } catch {
+    return null;
+  }
+}
+
+function setPendingAudioClear(pending, clearBeforeMs = null) {
   try {
     if (typeof localStorage === 'undefined') return;
     if (pending) {
       localStorage.setItem(AUDIO_PENDING_CLEAR_KEY, '1');
+      if (Number.isFinite(clearBeforeMs) && clearBeforeMs > 0) {
+        const existing = getPendingAudioClearBefore();
+        const nextCutoff = existing ? Math.max(existing, clearBeforeMs) : clearBeforeMs;
+        localStorage.setItem(AUDIO_PENDING_CLEAR_BEFORE_KEY, String(nextCutoff));
+      }
     } else {
       localStorage.removeItem(AUDIO_PENDING_CLEAR_KEY);
+      localStorage.removeItem(AUDIO_PENDING_CLEAR_BEFORE_KEY);
     }
   } catch {
     // ignore
@@ -361,18 +380,78 @@ export function createIndexedDBAudioStore({
     }, { switchOnFail });
   }
 
+  function purgeRecordsBeforeOnDb(db, clearBeforeMs, { switchOnFail = true } = {}) {
+    if (!Number.isFinite(clearBeforeMs) || clearBeforeMs <= 0) {
+      return clearStoresOnDb(db, { switchOnFail });
+    }
+    return runWithTimeout((resolve, reject) => {
+      const tx = db.transaction(['audio', 'meta', 'notFound'], 'readwrite');
+      const audioStore = tx.objectStore('audio');
+      const metaStore = tx.objectStore('meta');
+      const notFoundStore = tx.objectStore('notFound');
+
+      const audioReq = audioStore.getAll();
+      audioReq.onsuccess = () => {
+        const rows = Array.isArray(audioReq.result) ? audioReq.result : [];
+        for (const row of rows) {
+          if (row && (row.storedAt ?? 0) <= clearBeforeMs) {
+            audioStore.delete(row.hash);
+          }
+        }
+      };
+
+      const metaReq = metaStore.getAll();
+      metaReq.onsuccess = () => {
+        const rows = Array.isArray(metaReq.result) ? metaReq.result : [];
+        for (const row of rows) {
+          if (row && (row.storedAt ?? row.lastUsedAt ?? 0) <= clearBeforeMs) {
+            metaStore.delete(row.hash);
+            audioStore.delete(row.hash);
+          }
+        }
+      };
+
+      const nfReq = notFoundStore.getAll();
+      nfReq.onsuccess = () => {
+        const rows = Array.isArray(nfReq.result) ? nfReq.result : [];
+        for (const row of rows) {
+          if (row && (row.storedAt ?? 0) <= clearBeforeMs) {
+            notFoundStore.delete(row.hash);
+          }
+        }
+      };
+
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('IDB purge error'));
+      tx.onabort = () => reject(new Error('IDB purge aborted'));
+    }, { switchOnFail });
+  }
+
   function openDb() {
     if (useMemoryFallback) {
       return Promise.reject(new Error('IndexedDB fallback active'));
     }
-    if (dbPromise) return dbPromise;
+    if (dbPromise) {
+      if (!hasPendingAudioClear()) {
+        return dbPromise;
+      }
+      return dbPromise.then(async (db) => {
+        if (hasPendingAudioClear()) {
+          const cutoff = getPendingAudioClearBefore();
+          await purgeRecordsBeforeOnDb(db, cutoff, { switchOnFail: true });
+          setPendingAudioClear(false);
+        }
+        return db;
+      });
+    }
 
     dbPromise = (async () => {
       const db = await openRawDb({ switchOnFail: true });
       // 若先前清除權杖時 IndexedDB 無法清除而留下「待清除」標記，
-      // 必須在讀取任何錄音之前先補清完成，成功後才移除標記。
+      // 必須在讀取任何錄音之前先補清舊紀錄（不刪之後新下載的錄音），成功後才移除標記。
       if (hasPendingAudioClear()) {
-        await clearStoresOnDb(db, { switchOnFail: true });
+        const cutoff = getPendingAudioClearBefore();
+        await purgeRecordsBeforeOnDb(db, cutoff, { switchOnFail: true });
         setPendingAudioClear(false);
       }
       return db;
@@ -398,7 +477,12 @@ export function createIndexedDBAudioStore({
             const record = req.result;
             if (record && record.buffer) {
               foundBuffer = record.buffer;
-              metaStore.put({ hash, size: record.buffer.byteLength || 0, lastUsedAt: now });
+              metaStore.put({
+                hash,
+                size: record.buffer.byteLength || 0,
+                lastUsedAt: now,
+                storedAt: record.storedAt ?? now,
+              });
             }
           };
 
@@ -438,6 +522,8 @@ export function createIndexedDBAudioStore({
       if (!size || size > maxBytes) return;
       if (useMemoryFallback) return memoryFallback.putAudio(hash, buffer, now);
       try {
+        const clearBefore = getPendingAudioClearBefore();
+        const storedAt = clearBefore && now <= clearBefore ? clearBefore + 1 : now;
         const db = await openDb();
         await runWithTimeout((resolve, reject) => {
           const tx = db.transaction(['audio', 'meta', 'notFound'], 'readwrite');
@@ -445,8 +531,8 @@ export function createIndexedDBAudioStore({
           const metaStore = tx.objectStore('meta');
           const notFoundStore = tx.objectStore('notFound');
 
-          audioStore.put({ hash, buffer });
-          metaStore.put({ hash, size, lastUsedAt: now });
+          audioStore.put({ hash, buffer, storedAt });
+          metaStore.put({ hash, size, lastUsedAt: now, storedAt });
           notFoundStore.delete(hash);
 
           const allReq = metaStore.getAll();
@@ -523,13 +609,15 @@ export function createIndexedDBAudioStore({
       }
     },
 
-    async markNotFound(hash, todayStr) {
+    async markNotFound(hash, todayStr, now = Date.now()) {
       if (useMemoryFallback) return memoryFallback.markNotFound(hash, todayStr);
       try {
+        const clearBefore = getPendingAudioClearBefore();
+        const storedAt = clearBefore && now <= clearBefore ? clearBefore + 1 : now;
         const db = await openDb();
         await runWithTimeout((resolve, reject) => {
           const tx = db.transaction(['notFound'], 'readwrite');
-          tx.objectStore('notFound').put({ hash, date: todayStr });
+          tx.objectStore('notFound').put({ hash, date: todayStr, storedAt });
           tx.oncomplete = () => resolve();
           tx.onerror = () => reject(tx.error || new Error('IDB markNotFound error'));
           tx.onabort = () => reject(new Error('IDB markNotFound aborted'));
@@ -539,20 +627,20 @@ export function createIndexedDBAudioStore({
       }
     },
 
-    async clearAll() {
+    async clearAll(clearBefore = Date.now()) {
       await memoryFallback.clearAll();
       // 即使本次開啟已改用記憶體保存，仍必須嘗試清除真正的 IndexedDB 資料庫內容（AC-10）；
-      // 若當下無法清除，記下「待清除」布林標記，於下次啟動讀取任何錄音前先補清。
-      setPendingAudioClear(true);
+      // 若當下無法清除，記下「待清除」標記與時間點，下次補清只清舊錄音，不刪之後新下載的錄音（T-008 #23）。
+      setPendingAudioClear(true, clearBefore);
       let tempDb = null;
       try {
-        const db = useMemoryFallback
+        const db = useMemoryFallback || !dbPromise
           ? (tempDb = await openRawDb({ switchOnFail: false }))
-          : await openDb();
+          : await dbPromise;
         await clearStoresOnDb(db, { switchOnFail: false });
         setPendingAudioClear(false);
       } catch {
-        // 保留待清除標記，待下次啟動補清
+        // 保留待清除標記與時間點，待下次補清
       } finally {
         if (tempDb) {
           try {

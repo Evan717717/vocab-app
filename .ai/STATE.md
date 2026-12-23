@@ -5,21 +5,21 @@
 - 專案根目錄：GitHub `Evan717717/vocab-app`（公開）
 - 資料 repo：`Evan717717/vocab-data`（Private）
 - 正式規格：docs/SPEC.md
-- 目前階段：T-007 已合併上線（main `78331d1`），T-008 待 Antigravity 實作
-- 更新時間：2026-12-23T14:00+08:00
+- 目前階段：T-008 已合併上線（main `6689a6d`），T-009 待 Antigravity 實作
+- 更新時間：2026-12-23T15:50+08:00
 - 協調方式：改由 Claude Projects 的協調者（coordinator）帶多個討論串（threads）；開場簡報見 .ai/handoffs/H-003.md
 
 ## 寫入持有人
 
-- 狀態：T-008 交給 Antigravity（分支 `task/T-008`）
-- 最後寫入：PM（Claude），合併 T-007、整理 T-008
+- 狀態：T-009 交給 Antigravity（分支 `task/T-009`）
+- 最後寫入：PM（Claude），合併 T-008、整理 T-009
 
 ## 當前焦點
 
-- 目前任務：.ai/tasks/T-008.md（READY）
-- 最新交接：.ai/handoffs/H-012.md（T-007）；T-008 完成時新增 H-013.md
-- 待使用者：實機驗收 T-001 AC-04、T-002 AC-09、T-003 AC-20 與 AC-21、T-004 AC-10、T-005 AC-14、T-006 AC-12、T-007 AC-13；確認 33 組重複（vocab-data/IMPORT-REPORT.md）
-- 下一個具體動作：Antigravity 從 `origin/claude/project-thread-bbk9v2` 開 `task/T-008` 並實作
+- 目前任務：.ai/tasks/T-009.md（READY）
+- 最新交接：.ai/handoffs/H-013.md（T-008）；T-009 完成時新增 H-014.md
+- 待使用者：實機驗收 T-001 AC-04、T-002 AC-09、T-003 AC-20 與 AC-21、T-004 AC-10、T-005 AC-14、T-006 AC-12、T-007 AC-13、T-008 AC-16；確認 33 組重複（vocab-data/IMPORT-REPORT.md）
+- 下一個具體動作：Antigravity 從 `origin/claude/project-thread-bbk9v2` 開 `task/T-009` 並實作
 
 ## 任務索引
 
@@ -32,5 +32,5 @@
 | T-005 | 離開範例模式、例句點一下看翻譯 | 已合併上線，AC-14 待實機驗收 | PR #10 | .ai/tasks/T-005.md |
 | T-006 | 改用自然的錄音發音 | 已合併上線，AC-12 待實機驗收 | PR #12 | .ai/tasks/T-006.md |
 | T-007 | 畫面改成「盆栽」樣式 | 已合併上線，AC-13 待實機驗收 | PR #14 | .ai/tasks/T-007.md |
-| T-008 | 搜尋、編輯今天沒出現的單字、重來，並修正前面留下的小問題 | READY | Antigravity | .ai/tasks/T-008.md |
-| T-009 | App 圖示換成「小苗」 | DRAFT | — | .ai/tasks/T-009.md |
+| T-008 | 搜尋、編輯今天沒出現的單字、重來 | 已合併上線，AC-16 待實機驗收 | PR #16 | .ai/tasks/T-008.md |
+| T-009 | App 圖示換成「小苗」，並修正 T-008 留下的小問題 | READY | Antigravity | .ai/tasks/T-009.md |
