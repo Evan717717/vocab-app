@@ -301,6 +301,75 @@ export function cleanTranslationLines(rawTranslation) {
 }
 
 /**
+ * 清理一般片語的中文解釋行：只保留非專業領域、非 [网络] 的一般解釋行；若全被過濾則回傳空陣列。
+ * @param {string} rawTranslation
+ * @returns {string[]}
+ */
+export function cleanGeneralPhraseLines(rawTranslation) {
+  const normalized = String(rawTranslation ?? '')
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n');
+
+  const lines = normalized
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  if (lines.length === 0) return [];
+
+  return lines.filter((line) => {
+    const match = line.match(/^(\[[^\]]+\])/);
+    if (!match) return true;
+    return NON_DOMAIN_BRACKET_TAGS.has(match[1]);
+  });
+}
+
+const INFLECTION_CODES = new Set(['p', 'd', 'i', '3', 'r', 't', 's']);
+const CLEAN_ENGLISH_TOKEN_RE = /^[a-z]+(?:['-][a-z]+)*$/;
+
+/**
+ * 判斷是否為 2～5 個乾淨英文單字組成的一般片語（不含標點，可含內部 ' 或 -）。
+ * @param {string} normalizedKey
+ * @returns {boolean}
+ */
+export function isEligiblePhraseKey(normalizedKey) {
+  if (!normalizedKey || !/\s/.test(normalizedKey)) return false;
+  const words = normalizedKey.split(' ');
+  if (words.length < 2 || words.length > 5) return false;
+  return words.every((tok) => CLEAN_ENGLISH_TOKEN_RE.test(tok));
+}
+
+/**
+ * 解析 ECDICT exchange 欄，回傳 [變化形, 原形] 配對陣列。
+ * @param {string} normalizedWord
+ * @param {string} rawExchange
+ * @returns {Array<[string, string]>}
+ */
+export function parseExchangePairs(normalizedWord, rawExchange) {
+  const out = [];
+  if (!normalizedWord || /\s/.test(normalizedWord) || !rawExchange) return out;
+  const parts = String(rawExchange).split('/');
+  for (const part of parts) {
+    const idx = part.indexOf(':');
+    if (idx <= 0) continue;
+    const code = part.slice(0, idx).trim();
+    const val = normalizeDictKey(part.slice(idx + 1));
+    if (!val || /\s/.test(val) || val === normalizedWord) continue;
+    if (!CLEAN_ENGLISH_TOKEN_RE.test(val)) continue;
+    if (code === '0') {
+      // normalizedWord 是 val 的變化形
+      out.push([normalizedWord, val]);
+    } else if (INFLECTION_CODES.has(code)) {
+      // val 是 normalizedWord 的變化形
+      out.push([val, normalizedWord]);
+    }
+  }
+  return out;
+}
+
+/**
  * 依規則從單字與解釋行擷取 App 詞性陣列。
  * 詞性對應：n.→n.；v./vt./vi.→v.；a./adj.→adj.；ad./adv.→adv.；prep.→pre.；conj.→con.；含空白的詞→片語。對不到的留空。
  * @param {string} word
@@ -424,71 +493,40 @@ function loadOpenCcConverters() {
   };
 }
 
-export function buildDictionary(csvPath, outDir) {
-  if (!fs.existsSync(csvPath)) {
-    throw new Error(`找不到 CSV 檔：${csvPath}`);
-  }
-
-  const converters = loadOpenCcConverters();
-  const shards = new Map();
-  let totalRows = 0;
-  let includedCount = 0;
-
-  streamCsvRows(csvPath, (row) => {
-    totalRows += 1;
-    if (!shouldIncludeRow(row)) return;
-
-    const key = normalizeDictKey(row.word);
-    if (!key) return;
-
-    const lines = cleanTranslationLines(row.translation);
-    if (lines.length === 0) return;
-
-    const pos = extractMappedPos(row.word, lines);
-    const traditionalMeaning = convertTranslationLines(lines, key, converters);
-    if (!traditionalMeaning) return;
-
-    const shardKey = getDictShardKey(key);
-    if (!shards.has(shardKey)) {
-      shards.set(shardKey, {});
-    }
-    const bucket = shards.get(shardKey);
-    if (!Object.prototype.hasOwnProperty.call(bucket, key)) {
-      // 精簡格式：[詞性逗號字串, 臺灣繁體中文解釋]
-      bucket[key] = [pos.join(','), traditionalMeaning];
-      includedCount += 1;
-    }
-  });
-
-  fs.mkdirSync(outDir, { recursive: true });
-
-  // 清除舊的分檔 JSON（保留 LICENSE-ECDICT.txt 等非 JSON 檔）
-  for (const name of fs.readdirSync(outDir)) {
+function writeShardDirectory(targetDir, shardMap) {
+  fs.mkdirSync(targetDir, { recursive: true });
+  for (const name of fs.readdirSync(targetDir)) {
     if (name.endsWith('.json')) {
-      fs.unlinkSync(path.join(outDir, name));
+      fs.unlinkSync(path.join(targetDir, name));
     }
   }
 
+  let maxRawBytes = 0;
+  let maxRawFile = '';
   let maxGzipBytes = 0;
   let maxGzipFile = '';
   let totalRawBytes = 0;
   let totalGzipBytes = 0;
 
-  const sortedShardKeys = [...shards.keys()].sort();
+  const sortedShardKeys = [...shardMap.keys()].sort();
   for (const shardKey of sortedShardKeys) {
-    const bucket = shards.get(shardKey);
+    const bucket = shardMap.get(shardKey);
     const sortedBucket = {};
     for (const k of Object.keys(bucket).sort()) {
       sortedBucket[k] = bucket[k];
     }
     const jsonText = JSON.stringify(sortedBucket);
-    const outFile = path.join(outDir, `${shardKey}.json`);
+    const outFile = path.join(targetDir, `${shardKey}.json`);
     fs.writeFileSync(outFile, jsonText, 'utf8');
 
     const rawBytes = Buffer.byteLength(jsonText, 'utf8');
     const gzipBytes = zlib.gzipSync(jsonText, { level: 9 }).length;
     totalRawBytes += rawBytes;
     totalGzipBytes += gzipBytes;
+    if (rawBytes > maxRawBytes) {
+      maxRawBytes = rawBytes;
+      maxRawFile = `${shardKey}.json`;
+    }
     if (gzipBytes > maxGzipBytes) {
       maxGzipBytes = gzipBytes;
       maxGzipFile = `${shardKey}.json`;
@@ -496,13 +534,125 @@ export function buildDictionary(csvPath, outDir) {
   }
 
   return {
-    totalRows,
-    includedCount,
     shardCount: sortedShardKeys.length,
     totalRawBytes,
     totalGzipBytes,
+    maxRawFile,
+    maxRawBytes,
     maxGzipFile,
     maxGzipBytes,
+  };
+}
+
+export function buildDictionary(csvPath, outDir) {
+  if (!fs.existsSync(csvPath)) {
+    throw new Error(`找不到 CSV 檔：${csvPath}`);
+  }
+
+  const converters = loadOpenCcConverters();
+  const shards = new Map();
+  const coreWordSet = new Set();
+  const rawInflections = new Map(); // form -> Set<lemma>
+  const phraseShards = new Map();
+  let totalRows = 0;
+  let includedCount = 0;
+  let phraseCount = 0;
+
+  streamCsvRows(csvPath, (row) => {
+    totalRows += 1;
+    const key = normalizeDictKey(row.word);
+    if (!key) return;
+
+    // 1. 收集所有單字的變化形對照（來自 exchange 欄）
+    if (row.exchange && !/\s/.test(key)) {
+      const pairs = parseExchangePairs(key, row.exchange);
+      for (const [form, lemma] of pairs) {
+        if (!rawInflections.has(form)) {
+          rawInflections.set(form, new Set());
+        }
+        rawInflections.get(form).add(lemma);
+      }
+    }
+
+    // 2. 核心字典（沿用 T-004 篩選規則）
+    if (shouldIncludeRow(row)) {
+      const lines = cleanTranslationLines(row.translation);
+      if (lines.length > 0) {
+        const pos = extractMappedPos(row.word, lines);
+        const traditionalMeaning = convertTranslationLines(lines, key, converters);
+        if (traditionalMeaning) {
+          const shardKey = getDictShardKey(key);
+          if (!shards.has(shardKey)) {
+            shards.set(shardKey, {});
+          }
+          const bucket = shards.get(shardKey);
+          if (!Object.prototype.hasOwnProperty.call(bucket, key)) {
+            // 精簡格式：[詞性逗號字串, 臺灣繁體中文解釋]
+            bucket[key] = [pos.join(','), traditionalMeaning];
+            coreWordSet.add(key);
+            includedCount += 1;
+          }
+        }
+      }
+    }
+
+    // 3. 一般片語（2～5 字，去掉只有專業領域或網路來源解釋的，沿用繁體轉換與例外詞）
+    if (isEligiblePhraseKey(key) && row.translation && row.translation.trim()) {
+      const generalLines = cleanGeneralPhraseLines(row.translation);
+      if (generalLines.length > 0) {
+        const traditionalMeaning = convertTranslationLines(generalLines, key, converters);
+        if (traditionalMeaning) {
+          const pShardKey = getDictShardKey(key);
+          if (!phraseShards.has(pShardKey)) {
+            phraseShards.set(pShardKey, {});
+          }
+          const pBucket = phraseShards.get(pShardKey);
+          if (!Object.prototype.hasOwnProperty.call(pBucket, key)) {
+            pBucket[key] = traditionalMeaning;
+            phraseCount += 1;
+          }
+        }
+      }
+    }
+  });
+
+  // 4. 篩選變化形對照：僅保留原形存在於核心字典的配對
+  const inflectionShards = new Map();
+  let inflectionCount = 0;
+  for (const [form, lemmaSet] of rawInflections.entries()) {
+    const validLemmas = [...lemmaSet].filter((lemma) => coreWordSet.has(lemma)).sort();
+    if (validLemmas.length === 0) continue;
+    const iShardKey = getDictShardKey(form);
+    if (!inflectionShards.has(iShardKey)) {
+      inflectionShards.set(iShardKey, {});
+    }
+    const iBucket = inflectionShards.get(iShardKey);
+    iBucket[form] = validLemmas.length === 1 ? validLemmas[0] : validLemmas;
+    inflectionCount += 1;
+  }
+
+  const coreStats = writeShardDirectory(outDir, shards);
+  const inflectionStats = writeShardDirectory(path.join(outDir, 'inflections'), inflectionShards);
+  const phraseStats = writeShardDirectory(path.join(outDir, 'phrases'), phraseShards);
+
+  return {
+    totalRows,
+    includedCount,
+    shardCount: coreStats.shardCount,
+    totalRawBytes: coreStats.totalRawBytes,
+    totalGzipBytes: coreStats.totalGzipBytes,
+    maxRawFile: coreStats.maxRawFile,
+    maxRawBytes: coreStats.maxRawBytes,
+    maxGzipFile: coreStats.maxGzipFile,
+    maxGzipBytes: coreStats.maxGzipBytes,
+    inflections: {
+      count: inflectionCount,
+      ...inflectionStats,
+    },
+    phrases: {
+      count: phraseCount,
+      ...phraseStats,
+    },
   };
 }
 
@@ -529,9 +679,9 @@ if (isMain) {
   const stats = buildDictionary(csvPath, outDir);
   console.log(`ECDICT commit: ${ECDICT_COMMIT}`);
   console.log(`讀取列數：${stats.totalRows}`);
-  console.log(`收錄詞數：${stats.includedCount}`);
-  console.log(`分檔數量：${stats.shardCount}`);
-  console.log(`總大小（未壓縮）：${(stats.totalRawBytes / 1024 / 1024).toFixed(2)} MB`);
-  console.log(`總大小（gzip）：${(stats.totalGzipBytes / 1024 / 1024).toFixed(2)} MB`);
-  console.log(`最大單檔（gzip）：${stats.maxGzipFile} = ${(stats.maxGzipBytes / 1024).toFixed(2)} KB`);
+  console.log(`核心字典：${stats.includedCount} 詞，${stats.shardCount} 檔，未壓縮 ${(stats.totalRawBytes / 1024 / 1024).toFixed(2)} MB，gzip ${(stats.totalGzipBytes / 1024 / 1024).toFixed(2)} MB，最大 gzip ${stats.maxGzipFile} = ${(stats.maxGzipBytes / 1024).toFixed(2)} KB`);
+  console.log(`變化形對照：${stats.inflections.count} 筆，${stats.inflections.shardCount} 檔，未壓縮 ${(stats.inflections.totalRawBytes / 1024 / 1024).toFixed(2)} MB，最大單檔 ${stats.inflections.maxRawFile} = ${(stats.inflections.maxRawBytes / 1024).toFixed(2)} KB`);
+  console.log(`一般片語：${stats.phrases.count} 筆，${stats.phrases.shardCount} 檔，未壓縮 ${(stats.phrases.totalRawBytes / 1024 / 1024).toFixed(2)} MB，最大單檔 ${stats.phrases.maxRawFile} = ${(stats.phrases.maxRawBytes / 1024).toFixed(2)} KB`);
+  const addedRawBytes = stats.inflections.totalRawBytes + stats.phrases.totalRawBytes;
+  console.log(`新增總量（未壓縮）：${(addedRawBytes / 1024 / 1024).toFixed(2)} MB`);
 }
