@@ -55,6 +55,12 @@ import {
   lookupWordAutofill,
 } from './autofill.js';
 import { translateExampleText } from './translate.js';
+import {
+  computeDoneGardenData,
+  computeFrontWordFontSizePx,
+  renderPlantSvg,
+  renderSkySvg,
+} from './plant.js';
 
 const BATCH_SYNC_THRESHOLD = 10;
 const REVIEW_INPUT_GUARD_MS = 400;
@@ -275,11 +281,12 @@ function bindElements() {
   const ids = [
     'app', 'demo-banner', 'demo-exit-btn',
     'remaining-badge', 'streak-badge', 'sync-status-btn', 'sync-status-text',
-    'settings-open-btn', 'progress-track', 'progress-fill', 'toast',
+    'settings-open-btn', 'progress-track', 'progress-fill', 'progress-segments', 'toast',
     'setup-view', 'setup-form', 'setup-token-input', 'setup-toggle-token',
     'setup-error', 'setup-submit-btn', 'setup-demo-btn',
     'loading-view', 'loading-text',
     'review-view', 'flashcard', 'card-front', 'card-back',
+    'front-sky', 'front-plant', 'back-sky', 'back-plant',
     'front-level', 'front-due', 'front-word', 'front-pos', 'front-speak-btn',
     'back-word', 'back-pos', 'back-level', 'back-edit-btn', 'back-speak-word-btn',
     'back-meaning', 'back-example-section', 'back-example', 'back-example-translation',
@@ -288,7 +295,7 @@ function bindElements() {
     'back-note-section', 'back-note',
     'back-detail-section', 'back-detail',
     'undo-btn', 'undo-label', 'forgot-btn', 'forgot-hint', 'remember-btn', 'remember-hint',
-    'done-view', 'done-summary', 'done-undo-btn', 'done-sync-btn',
+    'done-view', 'done-garden', 'done-title', 'done-summary', 'done-streak', 'done-undo-btn', 'done-sync-btn',
     'word-form-view', 'word-form-title', 'word-form-subtitle', 'word-form',
     'word-form-word', 'word-form-autofill-btn', 'word-form-autofill-status', 'word-form-error',
     'word-form-more-toggle', 'word-form-more-toggle-text', 'word-form-more-fields',
@@ -326,8 +333,44 @@ function showToast(message, durationMs = 2600) {
   }, durationMs);
 }
 
+function shouldAnimate() {
+  if (!state.settings.animations) return false;
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    try {
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        return false;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return true;
+}
+
 function applyAnimationPreference() {
   document.documentElement.dataset.animations = state.settings.animations ? 'on' : 'off';
+}
+
+function mountSkyBackgrounds() {
+  const skyMarkup = renderSkySvg();
+  if (el['front-sky']) {
+    el['front-sky'].innerHTML = skyMarkup;
+  }
+  if (el['back-sky']) {
+    el['back-sky'].innerHTML = skyMarkup;
+  }
+}
+
+function updateSkyState(viewId = getActiveViewId()) {
+  const hasSky = viewId === 'review-view';
+  if (el.app?.dataset) {
+    el.app.dataset.sky = hasSky ? 'on' : 'off';
+    el.app.dataset.view = viewId;
+    el.app.dataset.flipped = hasSky && state.isFlipped ? 'true' : 'false';
+  }
+  if (document.documentElement?.dataset) {
+    document.documentElement.dataset.sky = hasSky ? 'on' : 'off';
+  }
 }
 
 function getPendingCount() {
@@ -441,6 +484,7 @@ function showView(viewId) {
       el[id].classList.toggle('hidden', id !== viewId);
     }
   }
+  updateSkyState(viewId);
   updateBottomNav(viewId);
   updateDemoBanner(viewId);
   if (viewId === 'setup-view') {
@@ -507,23 +551,56 @@ function renderTopbar() {
     && state.meta.streakCount > 0
     && (!state.meta.lastReviewDate || isValidStreakDate(state.meta.lastReviewDate, getTodayDateStr()));
   if (showRealStreak) {
-    el['streak-badge'].textContent = `連續 ${state.meta.streakCount} 天`;
+    const streakLabel = `連續 ${state.meta.streakCount} 天`;
+    el['streak-badge'].textContent = streakLabel;
     el['streak-badge'].classList.remove('hidden');
+    if (el['done-streak']) {
+      el['done-streak'].textContent = `已${streakLabel}複習`;
+      el['done-streak'].classList.remove('hidden');
+    }
   } else {
     el['streak-badge'].classList.add('hidden');
+    if (el['done-streak']) {
+      el['done-streak'].textContent = '';
+      el['done-streak'].classList.add('hidden');
+    }
   }
 
   let pct;
+  let totalForProgress = 0;
   if (isSetupVisible) {
     pct = 0;
+    totalForProgress = 0;
   } else if (remaining === 0 && state.sessionTotal === 0) {
     pct = 100;
+    totalForProgress = 0;
   } else {
-    const total = Math.max(state.sessionTotal, state.sessionReviewed + remaining, 1);
-    pct = Math.min(100, Math.round((state.sessionReviewed / total) * 100));
+    totalForProgress = Math.max(state.sessionTotal, state.sessionReviewed + remaining, 1);
+    pct = Math.min(100, Math.round((state.sessionReviewed / totalForProgress) * 100));
   }
   el['progress-fill'].style.width = `${pct}%`;
   el['progress-track'].setAttribute('aria-valuenow', String(pct));
+
+  const useSegmented = !isSetupVisible && totalForProgress > 0 && totalForProgress <= 20;
+  if (el['progress-track']?.dataset) {
+    el['progress-track'].dataset.style = useSegmented ? 'segmented' : 'bar';
+  }
+  if (el['progress-segments']) {
+    el['progress-segments'].innerHTML = '';
+    if (useSegmented) {
+      const doneCount = remaining === 0
+        ? totalForProgress
+        : Math.min(state.sessionReviewed, totalForProgress);
+      for (let i = 0; i < totalForProgress; i += 1) {
+        const seg = document.createElement('span');
+        seg.className = i < doneCount ? 'progress-seg done' : 'progress-seg';
+        el['progress-segments'].appendChild(seg);
+      }
+      el['progress-segments'].classList.remove('hidden');
+    } else {
+      el['progress-segments'].classList.add('hidden');
+    }
+  }
 }
 
 function renderPosChips(container, posList) {
@@ -718,10 +795,53 @@ async function handleToggleExampleTranslation() {
   await runExampleTranslation();
 }
 
-function renderCardContent(word) {
+function renderCardPlant(word, { grow = false } = {}) {
+  if (!word) return;
+  const plantSvg = renderPlantSvg(word.level, word.word);
+  if (el['front-plant']) {
+    el['front-plant'].innerHTML = plantSvg;
+    el['front-plant'].classList.remove('plant-grow');
+    if (grow && shouldAnimate()) {
+      void el['front-plant'].offsetWidth;
+      el['front-plant'].classList.add('plant-grow');
+    }
+  }
+  if (el['back-plant']) {
+    el['back-plant'].innerHTML = plantSvg;
+  }
+}
+
+function renderDoneView() {
+  const todayStr = getEffectiveTodayStr();
+  const data = computeDoneGardenData(state.words, todayStr);
+  if (el['done-title']) {
+    el['done-title'].textContent = data.title;
+  }
+  if (el['done-summary']) {
+    el['done-summary'].textContent = data.summary;
+  }
+  if (el['done-garden']) {
+    el['done-garden'].innerHTML = data.plants
+      .map((p) => renderPlantSvg(p.level, p.word, {
+        className: data.hasReviewedToday ? 'garden-plant' : 'garden-plant garden-plant-sample',
+        decorative: p.isSample,
+      }))
+      .join('');
+    el['done-garden'].dataset.plantCount = String(data.plants.length);
+    el['done-garden'].dataset.hasReviewed = data.hasReviewedToday ? 'true' : 'false';
+  }
+}
+
+function renderCardContent(word, { grow = false } = {}) {
   if (!word) return;
   state.renderedCardId = word.id;
   resetExampleTranslationUI();
+
+  // 植物與單字字級
+  renderCardPlant(word, { grow });
+  if (el.flashcard && typeof el.flashcard.style?.setProperty === 'function') {
+    el.flashcard.style.setProperty('--word-fs', `${computeFrontWordFontSizePx(word.word)}px`);
+  }
 
   // 正面
   el['front-level'].textContent = `Lv. ${word.level}`;
@@ -785,10 +905,7 @@ function renderCurrentCard(withEnterAnimation = false) {
 
   if (state.dueQueue.length === 0) {
     state.renderedCardId = null;
-    const summaryText = state.sessionReviewed > 0
-      ? `本次完成了 ${state.sessionReviewed} 個單字。`
-      : '今天沒有到期的單字，好好休息吧！';
-    el['done-summary'].textContent = summaryText;
+    renderDoneView();
     return;
   }
 
@@ -798,14 +915,15 @@ function renderCurrentCard(withEnterAnimation = false) {
   card.classList.remove('anim-enter', 'anim-flip', 'anim-exit-left', 'anim-exit-right');
   card.style.transform = '';
   card.style.opacity = '';
-  if (withEnterAnimation && state.settings.animations) {
+  if (withEnterAnimation && shouldAnimate()) {
     void card.offsetWidth;
     card.classList.add('anim-enter');
   }
 
   el['card-front'].classList.remove('hidden');
   el['card-back'].classList.add('hidden');
-  renderCardContent(word);
+  updateSkyState('review-view');
+  renderCardContent(word, { grow: withEnterAnimation });
 }
 
 function flipCard() {
@@ -813,7 +931,8 @@ function flipCard() {
   state.isFlipped = !state.isFlipped;
   el['card-front'].classList.toggle('hidden', state.isFlipped);
   el['card-back'].classList.toggle('hidden', !state.isFlipped);
-  if (state.settings.animations) {
+  updateSkyState('review-view');
+  if (shouldAnimate()) {
     el.flashcard.classList.remove('anim-flip');
     void el.flashcard.offsetWidth;
     el.flashcard.classList.add('anim-flip');
@@ -904,7 +1023,7 @@ function handleDecision(outcome) {
     }
   };
 
-  if (state.settings.animations) {
+  if (shouldAnimate()) {
     state.isAnimating = true;
     el.flashcard.classList.add(outcome === 'remember' ? 'anim-exit-right' : 'anim-exit-left');
     setTimeout(advance, 190);
@@ -1034,6 +1153,9 @@ function refreshDueQueueAfterSync() {
   if (becameEmpty || becameNonEmpty || currentChanged) {
     renderCurrentCard(false);
   } else {
+    if (activeView === 'done-view' && state.dueQueue.length === 0) {
+      renderDoneView();
+    }
     renderTopbar();
     updateUndoUI();
   }
@@ -2165,11 +2287,8 @@ function restoreReviewView({ preferBackForWordId = null } = {}) {
   if (state.dueQueue.length === 0) {
     state.renderedCardId = null;
     state.isFlipped = false;
-    const summaryText = state.sessionReviewed > 0
-      ? `本次完成了 ${state.sessionReviewed} 個單字。`
-      : '今天沒有到期的單字，好好休息吧！';
-    el['done-summary'].textContent = summaryText;
     showView('done-view');
+    renderDoneView();
     renderTopbar();
     updateUndoUI();
     return;
@@ -2204,6 +2323,7 @@ function restoreReviewView({ preferBackForWordId = null } = {}) {
   el['card-front'].classList.toggle('hidden', state.isFlipped);
   el['card-back'].classList.toggle('hidden', !state.isFlipped);
   showView('review-view');
+  updateSkyState('review-view');
   renderTopbar();
   updateUndoUI();
 }
@@ -2496,7 +2616,7 @@ function bindSwipeGestures() {
       }
     }
 
-    if (horizontalLock && state.settings.animations) {
+    if (horizontalLock && shouldAnimate()) {
       const clamped = Math.max(-140, Math.min(140, dx));
       el.flashcard.style.transition = 'none';
       el.flashcard.style.transform = `translateX(${clamped}px) rotate(${clamped * 0.04}deg)`;
@@ -2916,6 +3036,7 @@ function registerServiceWorker() {
 
 async function init() {
   bindElements();
+  mountSkyBackgrounds();
   applyAnimationPreference();
   bindEvents();
   registerServiceWorker();

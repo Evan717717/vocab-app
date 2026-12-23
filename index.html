@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>單字記憶曲線｜今日複習</title>
   <meta name="description" content="每天打開手機就能一張一張複習今天該背的單字，記得就升級、忘了就重來。">
-  <meta name="theme-color" content="#0F766E">
+  <meta name="theme-color" content="#9fdcdf" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e2136" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="單字複習">
@@ -36,8 +37,9 @@
           </button>
         </div>
       </div>
-      <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-track">
+      <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-track" data-style="bar">
         <div id="progress-fill" class="progress-fill"></div>
+        <div id="progress-segments" class="progress-segments hidden" aria-hidden="true"></div>
       </div>
     </header>
 
@@ -93,43 +95,51 @@
           <article id="flashcard" class="flashcard" tabindex="0" role="button" aria-label="單字卡片，點一下翻面">
             <!-- 正面 -->
             <div id="card-front" class="card-face card-front">
-              <div class="card-meta">
-                <span id="front-level" class="level-pill">Lv. 2</span>
-                <span id="front-due" class="due-hint"></span>
+              <div class="plant-stage">
+                <div id="front-sky" class="plant-sky" aria-hidden="true"></div>
+                <div id="front-plant" class="plant-holder"></div>
               </div>
               <div class="front-center">
-                <h1 id="front-word" class="word-display"></h1>
+                <div class="card-meta">
+                  <span id="front-level" class="level-pill">Lv. 2</span>
+                  <span id="front-due" class="due-hint"></span>
+                </div>
+                <h1 id="front-word" class="word-display" lang="en"></h1>
                 <div id="front-pos" class="pos-list"></div>
                 <button id="front-speak-btn" class="speak-btn speak-btn-lg" type="button" aria-label="唸出單字">
-                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
                     <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
                     <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
                   </svg>
                   <span>發音</span>
                 </button>
+                <div class="flip-hint">點一下看解釋</div>
               </div>
-              <div class="flip-hint">點一下翻面查看解釋</div>
             </div>
 
             <!-- 背面 -->
             <div id="card-back" class="card-face card-back hidden">
+              <div class="plant-stage plant-stage-back">
+                <div id="back-sky" class="plant-sky" aria-hidden="true"></div>
+                <div id="back-plant" class="plant-holder"></div>
+              </div>
               <div class="back-header">
                 <div class="back-word-group">
                   <div class="back-word-line">
-                    <h2 id="back-word" class="back-word"></h2>
-                    <button id="back-speak-word-btn" class="speak-icon-btn" type="button" aria-label="唸出單字" title="唸出單字">
-                      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-                      </svg>
-                    </button>
+                    <h2 id="back-word" class="back-word" lang="en"></h2>
+                    <span id="back-level" class="level-pill">Lv. 2</span>
                   </div>
                   <div id="back-pos" class="pos-list pos-list-sm"></div>
                 </div>
                 <div class="back-header-actions">
                   <button id="back-edit-btn" class="edit-pill-btn" type="button" aria-label="編輯單字">編輯</button>
-                  <span id="back-level" class="level-pill">Lv. 2</span>
+                  <button id="back-speak-word-btn" class="speak-icon-btn" type="button" aria-label="唸出單字" title="唸出單字">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                      <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                    </svg>
+                  </button>
                 </div>
               </div>
 
@@ -143,11 +153,11 @@
                   <div class="section-header-row">
                     <span class="section-label">例句</span>
                     <div class="section-header-actions">
-                      <button id="back-translate-example-btn" class="speak-pill-btn" type="button" aria-expanded="false" aria-controls="back-example-translation">
+                      <button id="back-translate-example-btn" class="speak-pill-btn translate-pill-btn" type="button" aria-expanded="false" aria-controls="back-example-translation">
                         <span>翻譯</span>
                       </button>
                       <button id="back-speak-example-btn" class="speak-pill-btn" type="button" aria-label="唸出例句">
-                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                           <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
                           <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
                         </svg>
@@ -155,7 +165,7 @@
                       </button>
                     </div>
                   </div>
-                  <div id="back-example" class="example-text"></div>
+                  <div id="back-example" class="example-text" lang="en"></div>
                   <div id="back-example-translation" class="example-translation hidden" aria-live="polite"></div>
                 </div>
 
@@ -204,9 +214,10 @@
 
       <!-- 4. 今日完成畫面 -->
       <section id="done-view" class="panel-card done-card hidden" aria-labelledby="done-title">
-        <div class="done-icon" aria-hidden="true">✓</div>
-        <h1 id="done-title" class="done-title">今天全部複習完了！</h1>
+        <div id="done-garden" class="done-garden" aria-label="今日盆栽"></div>
+        <h1 id="done-title" class="done-title">今天的單字都看完了</h1>
         <p id="done-summary" class="done-desc"></p>
+        <p id="done-streak" class="done-streak hidden"></p>
         <div class="done-actions">
           <button id="done-undo-btn" class="btn-secondary hidden" type="button">復原最後一張</button>
           <button id="done-sync-btn" class="btn-primary" type="button">立即同步並重新檢查</button>

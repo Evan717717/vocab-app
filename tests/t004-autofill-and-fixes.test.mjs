@@ -1246,12 +1246,14 @@ test('順手修正 #3: 編輯途中從設定按「立即同步」，儲存後回
     // 本次完成數未歸零（仍為 1 / 3 = 33%）
     assert.equal(app.el('progress-track').getAttribute('aria-valuenow'), '33');
 
-    // 再完成剩下兩張，完成摘要應顯示「本次完成了 3 個單字。」而非 2 個
+    // 再完成剩下兩張，確認第 2 張進度為 67%（sessionReviewed 未歸零），完成後進度 100% 且顯示今日完成 3 個字
     app.advanceMs(500);
     await app.el('remember-btn').click();
+    assert.equal(app.el('progress-track').getAttribute('aria-valuenow'), '67');
     await app.el('remember-btn').click();
     assert.equal(app.el('done-view').classList.contains('hidden'), false);
-    assert.equal(app.el('done-summary').textContent, '本次完成了 3 個單字。');
+    assert.equal(app.el('progress-track').getAttribute('aria-valuenow'), '100');
+    assert.equal(app.el('done-summary').textContent, '3 個字，記得 3 個，0 個明天再見。');
   } finally {
     app.cleanup();
   }
