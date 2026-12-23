@@ -8,7 +8,7 @@
  * - ECDICT commit：39cfb9672c0906b63569e0453c2e6abfb9ab182a（2026-11-02）
  *
  * 建置依賴（僅建置期使用，不可加入 App 執行依賴）：
- * - opencc-js（cn -> twp，簡體轉臺灣繁體）
+ * - opencc-js（cn -> twp，指定一般詞彙改用 cn -> tw 避免轉成電腦用語）
  *
  * 使用方式範例：
  *   mkdir -p /tmp/ecdict-build
@@ -26,6 +26,22 @@ import { fileURLToPath } from 'node:url';
 
 export const ECDICT_COMMIT = '39cfb9672c0906b63569e0453c2e6abfb9ab182a';
 export const ECDICT_DOWNLOAD_URL = `https://raw.githubusercontent.com/skywind3000/ECDICT/${ECDICT_COMMIT}/ecdict.csv`;
+
+// 一般詞義改用 cn -> tw，避免 twp 轉成電腦術語（PR #8 審查規則）
+export const CN_TO_TW_WORDS = Object.freeze([
+  '支持', '循环', '连接', '高级', '保存', '消息', '添加', '联系', '声明', '局部',
+  '设备', '打开', '项目', '社区', '刷新', '扩展', '发布', '对象', '进程', '呼出',
+]);
+
+// 「文件」僅下列單字維持 twp 轉「檔案」，其餘保留「文件」
+export const FILE_ARCHIVE_WORDS = Object.freeze(new Set([
+  'file', 'filename', 'filer', 'folder', 'archive',
+]));
+
+// 「程序」僅開頭為 procedur / proceeding / process 或此集合內單字保留「程序」，其餘維持「程式」
+export const PROCEDURE_EXACT_WORDS = Object.freeze(new Set([
+  'caveat', 'ground rule',
+]));
 
 const POS_MAP = Object.freeze({
   n: 'n.',
@@ -55,7 +71,7 @@ const NON_DOMAIN_BRACKET_TAGS = new Set([
 ]);
 
 /**
- * 計算單字對應的字典分檔名稱（開頭兩個英文字母，不足兩字母歸入 "_"）。
+ * 計算單字對應的字典分檔名稱（開頭兩個英文字母，不足兩字母歸入 "other"，避免底線開頭被 GitHub Pages Jekyll 略過）。
  * 與 js/autofill.js 保持一致。
  * @param {string} rawWord
  * @returns {string}
@@ -65,7 +81,7 @@ export function getDictShardKey(rawWord) {
     .normalize('NFC')
     .toLowerCase()
     .replace(/[^a-z]/g, '');
-  return letters.length >= 2 ? letters.slice(0, 2) : '_';
+  return letters.length >= 2 ? letters.slice(0, 2) : 'other';
 }
 
 /**
@@ -80,6 +96,157 @@ export function normalizeDictKey(rawWord) {
     .trim()
     .replace(/\s+/g, ' ')
     .toLowerCase();
+}
+
+/**
+ * 判斷「程序」在該單字中是否應保留「程序」（否則維持 twp「程式」）。
+ * @param {string} normalizedWord
+ * @returns {boolean}
+ */
+export function shouldKeepProcedureTerm(normalizedWord) {
+  const key = normalizeDictKey(normalizedWord);
+  return (
+    key.startsWith('procedur')
+    || key.startsWith('proceeding')
+    || key.startsWith('process')
+    || PROCEDURE_EXACT_WORDS.has(key)
+  );
+}
+
+/**
+ * 判斷「文件」在該單字中是否維持 twp「檔案」（否則保留「文件」）。
+ * @param {string} normalizedWord
+ * @returns {boolean}
+ */
+export function shouldConvertDocumentToArchive(normalizedWord) {
+  return FILE_ARCHIVE_WORDS.has(normalizeDictKey(normalizedWord));
+}
+
+/**
+ * 去除單一解釋行內重複的詞義，保留原本詞性前綴與分隔符，不切斷括號內逗號。
+ * @param {string} line
+ * @returns {string}
+ */
+export function dedupeLineTerms(line) {
+  const raw = String(line ?? '').trim();
+  if (!raw) return '';
+
+  let prefix = '';
+  let body = raw;
+  const prefixMatch = body.match(/^((?:\[[^\]]+\]\s+|[a-zA-Z.&/]+\.\s+)+)/);
+  if (prefixMatch) {
+    prefix = prefixMatch[1];
+    body = body.slice(prefix.length);
+  }
+
+  // 在括號外依常見分隔符（, / ， / ; / ； / 、）分段，保留原分隔符
+  const parts = [];
+  const delims = [];
+  let depth = 0;
+  let start = 0;
+
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i];
+    if (ch === '(' || ch === '（' || ch === '[' || ch === '【') {
+      depth += 1;
+    } else if ((ch === ')' || ch === '）' || ch === ']' || ch === '】') && depth > 0) {
+      depth -= 1;
+    } else if (depth === 0 && (ch === ',' || ch === '，' || ch === ';' || ch === '；' || ch === '、')) {
+      let end = i + 1;
+      while (end < body.length && body[end] === ' ') {
+        end += 1;
+      }
+      parts.push(body.slice(start, i));
+      delims.push(body.slice(i, end));
+      start = end;
+      i = end - 1;
+    }
+  }
+  parts.push(body.slice(start));
+
+  if (parts.length <= 1) {
+    return raw;
+  }
+
+  const seen = new Set();
+  let result = '';
+  let keptCount = 0;
+  for (let i = 0; i < parts.length; i += 1) {
+    const term = parts[i].trim();
+    if (!term) continue;
+    if (seen.has(term)) continue;
+    seen.add(term);
+    if (keptCount > 0) {
+      result += delims[i - 1] || ', ';
+    }
+    result += term;
+    keptCount += 1;
+  }
+
+  return (prefix + result).trim();
+}
+
+/**
+ * 依規則將 ECDICT 簡體解釋轉為臺灣繁體並去除同列重複詞。
+ * @param {string[]} lines
+ * @param {string} normalizedWord
+ * @param {{ convertTw: (s: string) => string, convertTwp: (s: string) => string }} converters
+ * @returns {string}
+ */
+export function convertTranslationLines(lines, normalizedWord, converters) {
+  const { convertTw, convertTwp } = converters;
+  const keepProcedure = shouldKeepProcedureTerm(normalizedWord);
+  const useArchive = shouldConvertDocumentToArchive(normalizedWord);
+
+  const replacements = [];
+  const makePlaceholder = (targetText) => {
+    const token = String.fromCharCode(0xE000 + replacements.length);
+    replacements.push([token, targetText]);
+    return token;
+  };
+
+  let text = lines.join('\n');
+
+  // 1. 「编程序」轉成「寫程式」（須早於「程序」與 twp 轉換）
+  if (text.includes('编程序')) {
+    const ph = makePlaceholder('寫程式');
+    text = text.replaceAll('编程序', ph);
+  }
+
+  // 2. 「程序」：僅特定單字保留「程序」，其餘留給 twp 轉成「程式」
+  if (keepProcedure && text.includes('程序')) {
+    const ph = makePlaceholder('程序');
+    text = text.replaceAll('程序', ph);
+  }
+
+  // 3. 「文件」：除 file/filename/filer/folder/archive 外，保留「文件」
+  if (!useArchive && text.includes('文件')) {
+    const ph = makePlaceholder('文件');
+    text = text.replaceAll('文件', ph);
+  }
+
+  // 4. 20 個一般詞改用 cn -> tw
+  for (const word of CN_TO_TW_WORDS) {
+    if (text.includes(word)) {
+      const ph = makePlaceholder(convertTw(word));
+      text = text.replaceAll(word, ph);
+    }
+  }
+
+  // 5. 其餘交由 cn -> twp 轉換，再還原保護詞
+  let converted = convertTwp(text);
+  for (const [token, targetText] of replacements) {
+    converted = converted.replaceAll(token, targetText);
+  }
+  converted = converted.replaceAll('檔案檔案', '檔案');
+
+  // 6. 同一行內重複的詞只留一個
+  return converted
+    .split('\n')
+    .map((line) => dedupeLineTerms(line))
+    .filter(Boolean)
+    .join('\n')
+    .trim();
 }
 
 /**
@@ -239,7 +406,7 @@ function streamCsvRows(filePath, onRow) {
   }
 }
 
-function loadOpenCcConverter() {
+function loadOpenCcConverters() {
   const require = createRequire(import.meta.url);
   let OpenCC;
   try {
@@ -251,7 +418,10 @@ function loadOpenCcConverter() {
       + '  NODE_PATH=/tmp/ecdict-build/node_modules node tools/build_dict.mjs /tmp/ecdict-build/ecdict.csv',
     );
   }
-  return OpenCC.Converter({ from: 'cn', to: 'twp' });
+  return {
+    convertTw: OpenCC.Converter({ from: 'cn', to: 'tw' }),
+    convertTwp: OpenCC.Converter({ from: 'cn', to: 'twp' }),
+  };
 }
 
 export function buildDictionary(csvPath, outDir) {
@@ -259,7 +429,7 @@ export function buildDictionary(csvPath, outDir) {
     throw new Error(`找不到 CSV 檔：${csvPath}`);
   }
 
-  const convertToTw = loadOpenCcConverter();
+  const converters = loadOpenCcConverters();
   const shards = new Map();
   let totalRows = 0;
   let includedCount = 0;
@@ -275,7 +445,7 @@ export function buildDictionary(csvPath, outDir) {
     if (lines.length === 0) return;
 
     const pos = extractMappedPos(row.word, lines);
-    const traditionalMeaning = convertToTw(lines.join('\n')).trim();
+    const traditionalMeaning = convertTranslationLines(lines, key, converters);
     if (!traditionalMeaning) return;
 
     const shardKey = getDictShardKey(key);

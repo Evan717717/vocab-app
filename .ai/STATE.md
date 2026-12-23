@@ -5,21 +5,21 @@
 - 專案根目錄：GitHub `Evan717717/vocab-app`（公開）
 - 資料 repo：`Evan717717/vocab-data`（Private）
 - 正式規格：docs/SPEC.md
-- 目前階段：T-004 實作完成，已推至 `task/T-004` 並開 PR 待審查
-- 更新時間：2026-12-22T23:25+08:00
+- 目前階段：T-004 第一輪審查 5 項必修與一併修已完成，已推至 `task/T-004` 待 PR #8 複審
+- 更新時間：2026-12-23T08:36+08:00
 - 協調方式：改由 Claude Projects 的協調者（coordinator）帶多個討論串（threads）；開場簡報見 .ai/handoffs/H-003.md
 
 ## 寫入持有人
 
-- 狀態：T-004 實作完成，交回 PM（Claude）審查（分支 `task/T-004`）
-- 最後寫入：Antigravity，實作 T-004、補齊 66/66 測試與交接包 H-009
+- 狀態：T-004 第一輪審查修正完成，交回 PM（Claude）複審 PR #8（分支 `task/T-004`）
+- 最後寫入：Antigravity，完成 PR #8 審查 5 項必修＋一併修、重建字典、74/74 測試與更新 H-009
 
 ## 當前焦點
 
-- 目前任務：.ai/tasks/T-004.md（IN REVIEW，分支 `task/T-004`）
-- 最新交接：.ai/handoffs/H-009.md（T-004）
+- 目前任務：.ai/tasks/T-004.md（IN REVIEW，PR #8 分支 `task/T-004`）
+- 最新交接：.ai/handoffs/H-009.md（T-004 初版與第一輪審查修正）
 - 待使用者：實機驗收 T-001 AC-04、T-002 AC-09、T-003 AC-20 與 AC-21、T-004 AC-10（合併上線後）；確認 33 組重複（vocab-data/IMPORT-REPORT.md）
-- 下一個具體動作：PM（Claude）審查 T-004 PR，通過後合併上線
+- 下一個具體動作：PM（Claude）複審 PR #8，通過後合併上線
 
 ## 任務索引
 

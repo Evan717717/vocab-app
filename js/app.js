@@ -70,6 +70,17 @@ function createEmptyAddDraft() {
   };
 }
 
+function createEmptyAutofillState() {
+  return {
+    sourceWordKey: null,
+    autoFields: new Set(),
+    pickedExample: null,
+    exampleCandidates: [],
+    statusMessage: '',
+    statusTone: 'info',
+  };
+}
+
 const initialMeta = loadMeta();
 const initialAddDrafts = {
   github: loadAddDraft('github') || createEmptyAddDraft(),
@@ -110,9 +121,11 @@ const state = {
   addDraft: initialAddDrafts[initialMeta.mode === 'demo' ? 'demo' : 'github'],
   autofillRequestSeq: 0,
   autofillAbortController: null,
-  autofillPickedExample: null,
-  autofillExampleCandidates: [],
-  autofillMarkedFields: new Set(),
+  addAutofillStates: {
+    github: createEmptyAutofillState(),
+    demo: createEmptyAutofillState(),
+  },
+  editAutofillState: createEmptyAutofillState(),
   selectedPos: [],
   extraPosOptions: [],
   todayStr: getTodayDateStr(),
@@ -992,6 +1005,23 @@ function showDiscardBanner(action) {
   }
 }
 
+function getActiveAutofillState() {
+  if (state.wordFormMode === 'edit') {
+    return state.editAutofillState;
+  }
+  return state.addAutofillStates[getCurrentMode()];
+}
+
+function resetActiveAutofillState() {
+  if (state.wordFormMode === 'edit') {
+    state.editAutofillState = createEmptyAutofillState();
+    return state.editAutofillState;
+  }
+  const mode = getCurrentMode();
+  state.addAutofillStates[mode] = createEmptyAutofillState();
+  return state.addAutofillStates[mode];
+}
+
 function cancelActiveAutofill() {
   state.autofillRequestSeq += 1;
   if (state.autofillAbortController) {
@@ -1008,18 +1038,20 @@ function cancelActiveAutofill() {
   }
 }
 
-function setAutofillFieldBadge(field, visible) {
+function setAutofillFieldBadge(field, visible, af = getActiveAutofillState()) {
   const badgeEl = el[`word-form-${field}-autofill-badge`];
   if (visible) {
-    state.autofillMarkedFields.add(field);
+    af.autoFields.add(field);
     badgeEl?.classList.remove('hidden');
   } else {
-    state.autofillMarkedFields.delete(field);
+    af.autoFields.delete(field);
     badgeEl?.classList.add('hidden');
   }
 }
 
-function setAutofillStatus(message, tone = 'info') {
+function setAutofillStatus(message, tone = 'info', af = getActiveAutofillState()) {
+  af.statusMessage = message || '';
+  af.statusTone = tone || 'info';
   const statusEl = el['word-form-autofill-status'];
   if (!statusEl) return;
   if (!message) {
@@ -1033,45 +1065,50 @@ function setAutofillStatus(message, tone = 'info') {
   statusEl.classList.remove('hidden');
 }
 
-function clearExampleCandidates() {
-  state.autofillExampleCandidates = [];
-  state.autofillPickedExample = null;
+function clearExampleCandidatesDomOnly() {
   if (el['word-form-example-list']) {
     el['word-form-example-list'].innerHTML = '';
   }
   el['word-form-example-picker']?.classList.add('hidden');
 }
 
-function clearAutofillUI({ cancelRequest = true } = {}) {
-  if (cancelRequest) {
-    cancelActiveAutofill();
+function clearExampleCandidates({ clearPicked = true } = {}, af = getActiveAutofillState()) {
+  af.exampleCandidates = [];
+  if (clearPicked) {
+    af.pickedExample = null;
   }
-  setAutofillStatus('');
-  for (const field of ['pos', 'meaning', 'example', 'similar']) {
-    setAutofillFieldBadge(field, false);
-  }
-  clearExampleCandidates();
+  clearExampleCandidatesDomOnly();
 }
 
-function updateExampleCandidatePressedState() {
+function updateExampleCandidatePressedState(af = getActiveAutofillState()) {
   const listEl = el['word-form-example-list'];
   if (!listEl || !Array.isArray(listEl.children)) return;
   for (const child of listEl.children) {
     const sentence = child.dataset?.sentence ?? child.textContent;
-    const isPicked = Boolean(state.autofillPickedExample && sentence === state.autofillPickedExample);
+    const isPicked = Boolean(af.pickedExample && sentence === af.pickedExample);
     child.setAttribute('aria-pressed', isPicked ? 'true' : 'false');
   }
 }
 
-function renderExampleCandidates(candidates) {
-  clearExampleCandidates();
+function renderExampleCandidates(candidates, { preservePicked = false } = {}, af = getActiveAutofillState()) {
+  const previousPicked = preservePicked ? af.pickedExample : null;
+  clearExampleCandidatesDomOnly();
+  af.exampleCandidates = [];
+  if (!preservePicked) {
+    af.pickedExample = null;
+  }
+
   if (!Array.isArray(candidates) || candidates.length === 0) return;
 
   const pickerEl = el['word-form-example-picker'];
   const listEl = el['word-form-example-list'];
   if (!pickerEl || !listEl) return;
 
-  state.autofillExampleCandidates = [...candidates];
+  af.exampleCandidates = [...candidates];
+  if (preservePicked) {
+    af.pickedExample = previousPicked;
+  }
+
   for (const sentence of candidates) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -1079,19 +1116,22 @@ function renderExampleCandidates(candidates) {
     // 一律以純文字顯示外部例句，絕不以 HTML 解析
     btn.textContent = sentence;
     btn.dataset.sentence = sentence;
-    btn.setAttribute('aria-pressed', 'false');
+    const isPicked = Boolean(af.pickedExample && sentence === af.pickedExample);
+    btn.setAttribute('aria-pressed', isPicked ? 'true' : 'false');
     btn.addEventListener('click', () => {
       const exampleInput = el['word-form-example'];
       if (!exampleInput) return;
+      const activeAf = getActiveAutofillState();
       const curVal = exampleInput.value;
-      if (curVal.trim() && curVal !== state.autofillPickedExample) {
+      const isExampleAuto = activeAf.autoFields.has('example');
+      if (curVal.trim() && !isExampleAuto && curVal !== activeAf.pickedExample) {
         showToast('例句欄位已有內容，未覆蓋');
         return;
       }
       exampleInput.value = sentence;
-      state.autofillPickedExample = sentence;
-      setAutofillFieldBadge('example', true);
-      updateExampleCandidatePressedState();
+      activeAf.pickedExample = sentence;
+      setAutofillFieldBadge('example', true, activeAf);
+      updateExampleCandidatePressedState(activeAf);
       clearWordFormError();
       hideDiscardBanner();
       if (state.wordFormMode === 'add') {
@@ -1101,6 +1141,93 @@ function renderExampleCandidates(candidates) {
     listEl.appendChild(btn);
   }
   pickerEl.classList.remove('hidden');
+}
+
+function applyAutofillStateToDom(af = getActiveAutofillState()) {
+  for (const field of ['pos', 'meaning', 'example', 'similar']) {
+    const badgeEl = el[`word-form-${field}-autofill-badge`];
+    badgeEl?.classList.toggle('hidden', !af.autoFields.has(field));
+  }
+  const statusEl = el['word-form-autofill-status'];
+  if (statusEl) {
+    if (af.statusMessage) {
+      statusEl.textContent = af.statusMessage;
+      statusEl.dataset.tone = af.statusTone || 'info';
+      statusEl.classList.remove('hidden');
+    } else {
+      statusEl.textContent = '';
+      statusEl.dataset.tone = '';
+      statusEl.classList.add('hidden');
+    }
+  }
+  if (Array.isArray(af.exampleCandidates) && af.exampleCandidates.length > 0) {
+    renderExampleCandidates(af.exampleCandidates, { preservePicked: true }, af);
+  } else {
+    clearExampleCandidatesDomOnly();
+  }
+}
+
+function clearAutofillUI({ cancelRequest = true, resetState = true } = {}) {
+  if (cancelRequest) {
+    cancelActiveAutofill();
+  }
+  const af = resetState ? resetActiveAutofillState() : getActiveAutofillState();
+  if (!resetState) {
+    af.autoFields.clear();
+    af.sourceWordKey = null;
+    af.pickedExample = null;
+    af.exampleCandidates = [];
+    af.statusMessage = '';
+    af.statusTone = 'info';
+  }
+  applyAutofillStateToDom(af);
+}
+
+/**
+ * 換了新單字後再按「自動填入」時，先清掉舊字留下且使用者沒改過的欄位（含詞性與點選的例句）。
+ * 使用者自己輸入或改過的欄位絕不動。
+ */
+function clearUnmodifiedAutofilledFields(af = getActiveAutofillState()) {
+  let clearedAny = false;
+
+  if (af.autoFields.has('pos')) {
+    state.selectedPos = [];
+    if (state.wordFormMode === 'add') {
+      state.extraPosOptions = [];
+    } else if (state.editingOriginalSnapshot) {
+      const origPos = normalizePosList(state.editingOriginalSnapshot.pos);
+      state.extraPosOptions = origPos.filter((p) => !POS_OPTIONS.includes(p));
+    }
+    renderWordFormPosOptions();
+    setAutofillFieldBadge('pos', false, af);
+    clearedAny = true;
+  }
+
+  if (af.autoFields.has('meaning')) {
+    if (el['word-form-meaning']) el['word-form-meaning'].value = '';
+    setAutofillFieldBadge('meaning', false, af);
+    clearedAny = true;
+  }
+
+  if (af.autoFields.has('example')) {
+    if (el['word-form-example']) el['word-form-example'].value = '';
+    af.pickedExample = null;
+    setAutofillFieldBadge('example', false, af);
+    clearedAny = true;
+  }
+
+  if (af.autoFields.has('similar')) {
+    if (el['word-form-similar']) el['word-form-similar'].value = '';
+    setAutofillFieldBadge('similar', false, af);
+    clearedAny = true;
+  }
+
+  clearExampleCandidates({ clearPicked: true }, af);
+  af.sourceWordKey = null;
+
+  if (clearedAny && state.wordFormMode === 'add') {
+    syncAddDraftFromDom();
+  }
 }
 
 async function handleWordFormAutofill() {
@@ -1114,10 +1241,19 @@ async function handleWordFormAutofill() {
   }
 
   cancelActiveAutofill();
-  clearAutofillUI({ cancelRequest: false });
 
+  const af = getActiveAutofillState();
   const reqSeq = ++state.autofillRequestSeq;
   const requestedWordKey = normalizeWordForCompare(cleanedWord);
+  const isSameWordReclick = Boolean(af.sourceWordKey && af.sourceWordKey === requestedWordKey);
+  const isDifferentWord = Boolean(af.sourceWordKey && af.sourceWordKey !== requestedWordKey);
+
+  // 換字再按：先清掉舊字留下且使用者未改過的值（含詞性與點選的例句），使用者自己輸入／改過的欄位不動
+  if (isDifferentWord) {
+    clearUnmodifiedAutofilledFields(af);
+  }
+
+  const prevCandidatesForSameWord = isSameWordReclick ? [...af.exampleCandidates] : [];
   const controller = new AbortController();
   state.autofillAbortController = controller;
 
@@ -1125,7 +1261,7 @@ async function handleWordFormAutofill() {
     el['word-form-autofill-btn'].disabled = true;
     el['word-form-autofill-btn'].textContent = '查詢中…';
   }
-  setAutofillStatus('正在查詢字典…', 'info');
+  setAutofillStatus('正在查詢字典…', 'info', af);
 
   try {
     const lookupResult = await lookupWordAutofill(cleanedWord, {
@@ -1143,7 +1279,18 @@ async function handleWordFormAutofill() {
       return;
     }
 
-    const patchResult = computeAutofillPatch(readWordFormValues(), lookupResult);
+    const activeAf = getActiveAutofillState();
+    const rawValues = readWordFormValues();
+    // 由自動填入產生、使用者沒改過的值不算「已有內容」
+    const effectiveValues = {
+      ...rawValues,
+      pos: activeAf.autoFields.has('pos') ? [] : rawValues.pos,
+      meaning: activeAf.autoFields.has('meaning') ? '' : rawValues.meaning,
+      example: activeAf.autoFields.has('example') ? '' : rawValues.example,
+      similar: activeAf.autoFields.has('similar') ? '' : rawValues.similar,
+    };
+
+    const patchResult = computeAutofillPatch(effectiveValues, lookupResult);
     const { patch, filledFields, exampleCandidates } = patchResult;
 
     if (patch.pos && patch.pos.length > 0) {
@@ -1154,22 +1301,51 @@ async function handleWordFormAutofill() {
         }
       }
       renderWordFormPosOptions();
-      setAutofillFieldBadge('pos', true);
+      setAutofillFieldBadge('pos', true, activeAf);
+    } else if (isSameWordReclick && activeAf.autoFields.has('pos')) {
+      setAutofillFieldBadge('pos', true, activeAf);
     }
 
     if (typeof patch.meaning === 'string' && el['word-form-meaning']) {
       el['word-form-meaning'].value = patch.meaning;
-      setAutofillFieldBadge('meaning', true);
+      setAutofillFieldBadge('meaning', true, activeAf);
+    } else if (isSameWordReclick && activeAf.autoFields.has('meaning')) {
+      setAutofillFieldBadge('meaning', true, activeAf);
     }
 
     if (typeof patch.similar === 'string' && el['word-form-similar']) {
       el['word-form-similar'].value = patch.similar;
-      setAutofillFieldBadge('similar', true);
+      setAutofillFieldBadge('similar', true, activeAf);
+    } else if (isSameWordReclick && activeAf.autoFields.has('similar')) {
+      setAutofillFieldBadge('similar', true, activeAf);
     }
 
-    renderExampleCandidates(exampleCandidates);
+    // 例句候選：同一字重按保留已點選例句與標示；若重按時線上暫時失敗，保留既有候選
+    const finalCandidates = exampleCandidates.length > 0
+      ? exampleCandidates
+      : (isSameWordReclick && !lookupResult.online?.ok ? prevCandidatesForSameWord : []);
 
-    if (state.wordFormMode === 'add' && (filledFields.length > 0 || exampleCandidates.length > 0)) {
+    if (finalCandidates.length > 0) {
+      renderExampleCandidates(finalCandidates, { preservePicked: isSameWordReclick }, activeAf);
+      if (isSameWordReclick && activeAf.autoFields.has('example')) {
+        setAutofillFieldBadge('example', true, activeAf);
+        updateExampleCandidatePressedState(activeAf);
+      }
+    } else if (!isSameWordReclick) {
+      clearExampleCandidates({ clearPicked: true }, activeAf);
+    }
+
+    if (
+      lookupResult.hasAnyData
+      || activeAf.autoFields.size > 0
+      || finalCandidates.length > 0
+    ) {
+      activeAf.sourceWordKey = requestedWordKey;
+    } else {
+      activeAf.sourceWordKey = null;
+    }
+
+    if (state.wordFormMode === 'add' && (filledFields.length > 0 || finalCandidates.length > 0)) {
       setMoreFieldsExpanded(true);
     }
     if (state.wordFormMode === 'add' && filledFields.length > 0) {
@@ -1177,12 +1353,12 @@ async function handleWordFormAutofill() {
     }
 
     const status = buildAutofillStatusMessage(lookupResult, patchResult);
-    setAutofillStatus(status.message, status.tone);
+    setAutofillStatus(status.message, status.tone, activeAf);
   } catch {
     if (reqSeq !== state.autofillRequestSeq || controller.signal.aborted) {
       return;
     }
-    setAutofillStatus('自動填入查詢失敗，仍可手動填寫並儲存。', 'warn');
+    setAutofillStatus('自動填入查詢失敗，仍可手動填寫並儲存。', 'warn', getActiveAutofillState());
   } finally {
     if (reqSeq === state.autofillRequestSeq) {
       state.autofillAbortController = null;
@@ -1275,7 +1451,7 @@ function applyAddDraftToDom() {
   if (el['word-form-note']) el['word-form-note'].value = draft.note;
   if (el['word-form-detail']) el['word-form-detail'].value = '';
   state.selectedPos = [...(draft.pos || [])];
-  state.extraPosOptions = [];
+  state.extraPosOptions = state.selectedPos.filter((p) => !POS_OPTIONS.includes(p));
   renderWordFormPosOptions();
   setMoreFieldsExpanded(Boolean(draft.moreExpanded));
 }
@@ -1291,7 +1467,7 @@ function enterAddMode() {
   state.editingOriginalSnapshot = null;
   hideDiscardBanner();
   clearWordFormError();
-  clearAutofillUI();
+  cancelActiveAutofill();
 
   const mode = getCurrentMode();
   if (state.addDraftDirtyInMemory[mode]) {
@@ -1308,6 +1484,8 @@ function enterAddMode() {
   if (el['word-form-cancel-btn']) el['word-form-cancel-btn'].classList.add('hidden');
 
   applyAddDraftToDom();
+  // 同次開啟期間，切到「今日」再回「新增」時保留自動填入標示、例句候選與未修改判斷
+  applyAutofillStateToDom(state.addAutofillStates[mode]);
   showView('word-form-view');
 }
 
@@ -1339,7 +1517,7 @@ function openEditView() {
   state.editingOriginalSnapshot = extractEditableSnapshot(latest);
   hideDiscardBanner();
   clearWordFormError();
-  clearAutofillUI();
+  clearAutofillUI({ cancelRequest: true, resetState: true });
 
   const existingPos = normalizePosList(latest.pos);
   state.selectedPos = [...existingPos];
@@ -1419,12 +1597,14 @@ function restoreReviewView({ preferBackForWordId = null } = {}) {
 
 function returnToCardBack() {
   const editedId = state.editingWordId;
+  cancelActiveAutofill();
+  state.editAutofillState = createEmptyAutofillState();
+  applyAutofillStateToDom(state.editAutofillState);
   state.editingWordId = null;
   state.editingOriginalSnapshot = null;
   state.wordFormMode = 'add';
   hideDiscardBanner();
   clearWordFormError();
-  clearAutofillUI();
 
   restoreReviewView({ preferBackForWordId: editedId });
 }
@@ -1544,7 +1724,7 @@ function handleWordFormSubmit(e) {
       state.addDrafts[mode] = nextDraft;
       state.addDraft = nextDraft;
       state.addSaveGuardUntil = Date.now() + ADD_SAVE_GUARD_MS;
-      clearAutofillUI();
+      clearAutofillUI({ cancelRequest: true, resetState: true });
       applyAddDraftToDom();
 
       updateSyncIndicator();
@@ -1842,18 +2022,20 @@ function bindEvents() {
       el[fieldId].addEventListener('input', () => {
         clearWordFormError();
         hideDiscardBanner();
+        const af = getActiveAutofillState();
         if (fieldId === 'word-form-word') {
+          // 僅取消進行中的查詢並收起舊候選列，不動任何欄位值與自動填入來源追蹤
           cancelActiveAutofill();
-          setAutofillStatus('');
-          clearExampleCandidates();
+          setAutofillStatus('', 'info', af);
+          clearExampleCandidates({ clearPicked: false }, af);
         } else if (fieldId === 'word-form-meaning') {
-          setAutofillFieldBadge('meaning', false);
+          setAutofillFieldBadge('meaning', false, af);
         } else if (fieldId === 'word-form-similar') {
-          setAutofillFieldBadge('similar', false);
+          setAutofillFieldBadge('similar', false, af);
         } else if (fieldId === 'word-form-example') {
-          state.autofillPickedExample = null;
-          setAutofillFieldBadge('example', false);
-          updateExampleCandidatePressedState();
+          af.pickedExample = null;
+          setAutofillFieldBadge('example', false, af);
+          updateExampleCandidatePressedState(af);
         }
         if (state.wordFormMode === 'add') {
           syncAddDraftFromDom();
@@ -1945,7 +2127,10 @@ function bindEvents() {
 
   el['settings-clear-token-btn'].addEventListener('click', () => {
     clearToken();
-    clearAutofillUI();
+    cancelActiveAutofill();
+    state.editAutofillState = createEmptyAutofillState();
+    state.addAutofillStates.github = createEmptyAutofillState();
+    applyAutofillStateToDom(createEmptyAutofillState());
     state.meta.mode = 'github';
     saveMeta(state.meta);
     state.words = [];

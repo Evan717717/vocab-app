@@ -2,13 +2,14 @@
  * 單字自動填入模組（T-004，不用 AI）
  *
  * 資料來源：
- * 1. 內建 ECDICT 臺灣繁體分檔字典（./dict/<兩字母>.json）：提供詞性與繁體中文解釋，不送出外部請求。
+ * 1. 內建 ECDICT 臺灣繁體分檔字典（./dict/<兩字母>.json 或 ./dict/other.json）：提供詞性與繁體中文解釋，不送出外部請求。
  * 2. FreeDictionaryAPI.com（Wiktionary）：僅於使用者按「自動填入」時送出單字本身，不帶任何權杖、cookie 或識別資料。
  */
 
 import { cleanWordText, normalizePosList } from './word-form.js';
 
 export const FREE_DICT_API_BASE = 'https://freedictionaryapi.com/api/v1/entries/en/';
+export const DEFAULT_LOCAL_DICT_TIMEOUT_MS = 4000;
 export const DEFAULT_API_TIMEOUT_MS = 8000;
 export const MAX_EXAMPLES = 3;
 export const MAX_SYNONYMS = 5;
@@ -54,7 +55,7 @@ export function normalizeDictKey(rawWord) {
 }
 
 /**
- * 計算單字對應的字典分檔名稱（開頭兩個小寫英文字母，不足兩字母歸入 "_"）。
+ * 計算單字對應的字典分檔名稱（開頭兩個小寫英文字母，不足兩字母歸入 "other"，避免底線開頭被 GitHub Pages Jekyll 略過）。
  * @param {string} rawWord
  * @returns {string}
  */
@@ -63,21 +64,109 @@ export function getDictShardKey(rawWord) {
     .normalize('NFC')
     .toLowerCase()
     .replace(/[^a-z]/g, '');
-  return letters.length >= 2 ? letters.slice(0, 2) : '_';
+  return letters.length >= 2 ? letters.slice(0, 2) : 'other';
 }
 
 /**
- * 查詢 App 內建的 ECDICT 分檔字典（按需下載單一分檔）。
+ * 讓非同步操作同時受逾時與外部 AbortSignal 控制，確保無論下載或讀取內容卡住皆能於時限內結束。
+ * @template T
+ * @param {(signal: AbortSignal) => Promise<T>} task
+ * @param {number} timeoutMs
+ * @param {AbortSignal} [externalSignal]
+ * @returns {Promise<T>}
+ */
+function runWithTimeoutAndAbort(task, timeoutMs, externalSignal) {
+  const controller = new AbortController();
+
+  if (externalSignal?.aborted) {
+    const err = new Error('aborted');
+    err.name = 'AbortError';
+    err.abortedByCaller = true;
+    return Promise.reject(err);
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    };
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    const succeed = (val) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(val);
+    };
+
+    const onExternalAbort = () => {
+      try {
+        controller.abort();
+      } catch {
+        // ignore
+      }
+      const err = new Error('aborted');
+      err.name = 'AbortError';
+      err.abortedByCaller = true;
+      fail(err);
+    };
+
+    if (externalSignal) {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
+    const timer = setTimeout(() => {
+      try {
+        controller.abort();
+      } catch {
+        // ignore
+      }
+      const err = new Error('timeout');
+      err.name = 'TimeoutError';
+      err.timedOut = true;
+      fail(err);
+    }, timeoutMs);
+
+    Promise.resolve()
+      .then(() => task(controller.signal))
+      .then(succeed, (err) => {
+        if (externalSignal?.aborted) {
+          const abortErr = new Error('aborted');
+          abortErr.name = 'AbortError';
+          abortErr.abortedByCaller = true;
+          fail(abortErr);
+          return;
+        }
+        fail(err);
+      });
+  });
+}
+
+/**
+ * 查詢 App 內建的 ECDICT 分檔字典（按需下載單一分檔，附下載與讀取逾時及取消訊號）。
  * @param {string} rawWord
  * @param {object} [options]
  * @param {typeof fetch} [options.fetchImpl]
  * @param {string} [options.dictBaseUrl]
- * @returns {Promise<{ found: boolean, shard: string, pos: string[], meaning: string }>}
+ * @param {number} [options.timeoutMs]
+ * @param {AbortSignal} [options.signal]
+ * @param {boolean} [options.isOffline]
+ * @returns {Promise<{ ok: boolean, found: boolean, reason: string, shard: string, pos: string[], meaning: string }>}
  */
 export async function lookupLocalDict(rawWord, options = {}) {
   const key = normalizeDictKey(rawWord);
   if (!key) {
-    return { found: false, shard: '', pos: [], meaning: '' };
+    return { ok: true, found: false, reason: 'empty_word', shard: '', pos: [], meaning: '' };
   }
 
   const shard = getDictShardKey(key);
@@ -88,38 +177,82 @@ export async function lookupLocalDict(rawWord, options = {}) {
   if (data === undefined) {
     const fetchImpl = options.fetchImpl || globalThis.fetch;
     if (typeof fetchImpl !== 'function') {
-      return { found: false, shard, pos: [], meaning: '' };
+      return { ok: false, found: false, reason: 'network_error', shard, pos: [], meaning: '' };
     }
+
+    const timeoutMs = Number.isFinite(options.timeoutMs)
+      ? options.timeoutMs
+      : DEFAULT_LOCAL_DICT_TIMEOUT_MS;
+
     try {
-      const res = await fetchImpl(`${dictBaseUrl}/${shard}.json`);
-      if (!res || !res.ok) {
-        return { found: false, shard, pos: [], meaning: '' };
+      const fetchOutcome = await runWithTimeoutAndAbort(async (signal) => {
+        const res = await fetchImpl(`${dictBaseUrl}/${shard}.json`, { signal });
+        if (!res) {
+          return { ok: false, reason: 'network_error', data: null };
+        }
+        if (res.status === 404) {
+          // 該兩字母組合於字典中無詞條（非異常）
+          return { ok: true, reason: 'not_found', data: {} };
+        }
+        if (!res.ok) {
+          return { ok: false, reason: 'http_error', data: null };
+        }
+        let parsed;
+        try {
+          parsed = await res.json();
+        } catch {
+          return { ok: false, reason: 'invalid_data', data: null };
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          return { ok: false, reason: 'invalid_data', data: null };
+        }
+        return { ok: true, reason: 'ok', data: parsed };
+      }, timeoutMs, options.signal);
+
+      if (!fetchOutcome.ok) {
+        return { ok: false, found: false, reason: fetchOutcome.reason, shard, pos: [], meaning: '' };
       }
-      const parsed = await res.json();
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        return { found: false, shard, pos: [], meaning: '' };
+      data = fetchOutcome.data;
+      if (fetchOutcome.reason === 'ok') {
+        localShardCache.set(cacheKey, data);
       }
-      data = parsed;
-      localShardCache.set(cacheKey, data);
-    } catch {
-      return { found: false, shard, pos: [], meaning: '' };
+    } catch (err) {
+      if (err?.abortedByCaller) {
+        return { ok: false, found: false, reason: 'aborted', shard, pos: [], meaning: '' };
+      }
+      if (err?.timedOut || err?.name === 'TimeoutError') {
+        return { ok: false, found: false, reason: 'timeout', shard, pos: [], meaning: '' };
+      }
+      const offline = typeof options.isOffline === 'boolean'
+        ? options.isOffline
+        : (typeof navigator !== 'undefined' && navigator.onLine === false);
+      return {
+        ok: false,
+        found: false,
+        reason: offline ? 'offline' : 'network_error',
+        shard,
+        pos: [],
+        meaning: '',
+      };
     }
   }
 
   const entry = Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null;
   if (!Array.isArray(entry) || entry.length < 2) {
-    return { found: false, shard, pos: [], meaning: '' };
+    return { ok: true, found: false, reason: 'not_found', shard, pos: [], meaning: '' };
   }
 
   const posStr = typeof entry[0] === 'string' ? entry[0] : '';
   const meaning = typeof entry[1] === 'string' ? entry[1] : '';
   const pos = posStr ? normalizePosList(posStr.split(',')) : [];
   if (!meaning.trim() && pos.length === 0) {
-    return { found: false, shard, pos: [], meaning: '' };
+    return { ok: true, found: false, reason: 'not_found', shard, pos: [], meaning: '' };
   }
 
   return {
+    ok: true,
     found: true,
+    reason: 'ok',
     shard,
     pos,
     meaning,
@@ -338,101 +471,78 @@ export async function fetchFreeDictionaryEntry(rawWord, options = {}) {
     ? `${FREE_DICT_API_BASE}${encodedWord}?translations=true`
     : `${FREE_DICT_API_BASE}${encodedWord}`;
 
-  const controller = new AbortController();
-  let timedOut = false;
-  let abortedByCaller = false;
-
-  const onExternalAbort = () => {
-    abortedByCaller = true;
-    controller.abort();
-  };
-
-  if (options.signal) {
-    if (options.signal.aborted) {
-      return emptyResult('aborted');
-    }
-    options.signal.addEventListener('abort', onExternalAbort, { once: true });
-  }
-
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
-
   try {
-    // 嚴格不帶 headers/token/cookie/referrer，只送出單字本身
-    const res = await fetchImpl(url, {
-      method: 'GET',
-      credentials: 'omit',
-      referrerPolicy: 'no-referrer',
-      signal: controller.signal,
-    });
+    return await runWithTimeoutAndAbort(async (signal) => {
+      // 嚴格不帶 headers/token/cookie/referrer，只送出單字本身
+      const res = await fetchImpl(url, {
+        method: 'GET',
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        signal,
+      });
 
-    if (!res) {
-      return emptyResult('network_error');
-    }
-    if (res.status === 404) {
-      return emptyResult('not_found', { status: 404 });
-    }
-    if (res.status === 429) {
-      return emptyResult('rate_limited', { status: 429 });
-    }
-    if (!res.ok) {
-      return emptyResult('http_error', { status: res.status });
-    }
+      if (!res) {
+        return emptyResult('network_error');
+      }
+      if (res.status === 404) {
+        return emptyResult('not_found', { status: 404 });
+      }
+      if (res.status === 429) {
+        return emptyResult('rate_limited', { status: 429 });
+      }
+      if (!res.ok) {
+        return emptyResult('http_error', { status: res.status });
+      }
 
-    let data;
-    try {
-      data = await res.json();
-    } catch {
-      return emptyResult('invalid_data');
-    }
+      let data;
+      try {
+        data = await res.json();
+      } catch {
+        return emptyResult('invalid_data');
+      }
 
-    if (!data || typeof data !== 'object' || !Array.isArray(data.entries)) {
-      return emptyResult('invalid_data');
-    }
+      if (!data || typeof data !== 'object' || !Array.isArray(data.entries)) {
+        return emptyResult('invalid_data');
+      }
 
-    if (data.entries.length === 0) {
-      return emptyResult('not_found', { status: res.status });
-    }
+      if (data.entries.length === 0) {
+        return emptyResult('not_found', { status: res.status });
+      }
 
-    const parsed = parseFreeDictionaryResponse(data, lookupKey);
-    return {
-      ok: true,
-      reason: 'ok',
-      status: res.status,
-      ...parsed,
-    };
+      const parsed = parseFreeDictionaryResponse(data, lookupKey);
+      return {
+        ok: true,
+        reason: 'ok',
+        status: res.status,
+        ...parsed,
+      };
+    }, timeoutMs, options.signal);
   } catch (err) {
-    if (abortedByCaller) {
+    if (err?.abortedByCaller) {
       return emptyResult('aborted');
     }
-    if (timedOut || (err && err.name === 'AbortError')) {
+    if (err?.timedOut || err?.name === 'TimeoutError' || err?.name === 'AbortError') {
       return emptyResult('timeout');
     }
     return emptyResult('network_error');
-  } finally {
-    clearTimeout(timer);
-    if (options.signal) {
-      options.signal.removeEventListener('abort', onExternalAbort);
-    }
   }
 }
 
 /**
  * 結合內建字典與 FreeDictionaryAPI.com 查詢單字資料。
- * 內建字典查不到解釋時才附帶 translations=true 取得中文備援翻譯。
+ * 內建字典查不到解釋或暫時讀不到時附帶 translations=true 取得中文備援翻譯。
  *
  * @param {string} rawWord
  * @param {object} [options]
  * @param {typeof fetch} [options.fetchImpl]
  * @param {string} [options.dictBaseUrl]
+ * @param {number} [options.localTimeoutMs]
  * @param {number} [options.timeoutMs]
  * @param {AbortSignal} [options.signal]
  * @param {boolean} [options.isOffline]
  * @returns {Promise<{
  *   word: string,
- *   local: { found: boolean, shard: string, pos: string[], meaning: string },
+ *   local: { ok: boolean, found: boolean, reason: string, shard: string, pos: string[], meaning: string },
  *   online: object,
  *   pos: string[],
  *   meaning: string,
@@ -446,9 +556,12 @@ export async function lookupWordAutofill(rawWord, options = {}) {
   const local = await lookupLocalDict(cleanedWord, {
     fetchImpl: options.fetchImpl,
     dictBaseUrl: options.dictBaseUrl,
+    timeoutMs: options.localTimeoutMs,
+    signal: options.signal,
+    isOffline: options.isOffline,
   });
 
-  if (options.signal?.aborted) {
+  if (options.signal?.aborted || local.reason === 'aborted') {
     return {
       word: cleanedWord,
       local,
@@ -570,8 +683,32 @@ export function computeAutofillPatch(currentValues, lookupResult) {
   };
 }
 
+function formatOnlineFailureNote(reason) {
+  switch (reason) {
+    case 'offline':
+      return '目前離線，例句與相似詞沒查到';
+    case 'timeout':
+      return '線上查詢逾時，例句與相似詞沒查到';
+    case 'rate_limited':
+      return '線上字典查詢次數達上限，例句與相似詞沒查到';
+    case 'invalid_data':
+      return '線上字典資料異常，例句與相似詞沒查到';
+    case 'http_error':
+      return '線上字典暫時無法連線，例句與相似詞沒查到';
+    case 'network_error':
+      return '線上字典連線中斷，例句與相似詞沒查到';
+    case 'not_found':
+      return '線上例句與相似詞沒查到';
+    default:
+      return '線上例句與相似詞沒查到';
+  }
+}
+
 /**
  * 依查詢結果產生清楚的繁體中文狀態提示文字。
+ * 只有在內建字典與線上字典皆正常回應且都沒有資料時，才顯示「查無」；
+ * 任一邊讀取失敗／逾時／離線／5xx／壞資料時不可誤說成「查無」。
+ *
  * @param {object} lookupResult
  * @param {{ filledFields: string[], exampleCandidates: string[], skippedExistingFields: string[] }} patchResult
  * @returns {{ tone: 'info'|'warn'|'empty', message: string }}
@@ -580,69 +717,63 @@ export function buildAutofillStatusMessage(lookupResult, patchResult) {
   const { word, local, online, hasAnyData } = lookupResult;
   const { filledFields, exampleCandidates, skippedExistingFields } = patchResult;
 
+  const localFailed = local?.ok === false;
+  const onlineOk = Boolean(online?.ok);
+  const onlineNotFound = online?.reason === 'not_found';
+  const onlineFailed = !onlineOk && !onlineNotFound;
+  const localFailureNote = '內建字典暫時讀不到，請稍後再試';
+  const onlineNote = formatOnlineFailureNote(online?.reason);
+
   if (!hasAnyData) {
-    if (online?.reason === 'offline') {
+    // 只有兩邊都正常回應且都沒有資料，才顯示「查無」
+    if (!localFailed && !onlineFailed) {
       return {
         tone: 'empty',
-        message: `內建字典查無「${word}」，目前離線也無法查詢線上例句，仍可手動填寫並儲存。`,
+        message: `查無「${word}」的字典資料，仍可手動填寫並儲存。`,
       };
     }
-    if (online?.reason === 'timeout') {
+
+    if (localFailed && onlineFailed) {
       return {
-        tone: 'empty',
-        message: `內建字典查無「${word}」，且線上字典查詢逾時，仍可手動填寫並儲存。`,
+        tone: 'warn',
+        message: `${localFailureNote}；${onlineNote}，仍可手動填寫並儲存。`,
       };
     }
-    if (online?.reason === 'rate_limited') {
+
+    if (localFailed) {
       return {
-        tone: 'empty',
-        message: `內建字典查無「${word}」，且線上字典查詢次數達上限，仍可手動填寫並儲存。`,
+        tone: 'warn',
+        message: `${localFailureNote}；線上也沒有可用資料，仍可手動填寫並儲存。`,
       };
     }
+
+    // 內建正常回應未收錄，但線上失敗（離線／5xx／斷線／逾時／429／壞資料）→ 不可說「查無」
     return {
-      tone: 'empty',
-      message: `查無「${word}」的字典資料，仍可手動填寫並儲存。`,
+      tone: 'warn',
+      message: `內建字典未收錄「${word}」，且${onlineNote}，仍可手動填寫並儲存。`,
     };
   }
 
-  const onlineFailed = !online?.ok;
-  const onlineFailureNote = (() => {
-    if (!onlineFailed) return '';
-    switch (online.reason) {
-      case 'offline':
-        return '目前離線，例句與相似詞沒查到';
-      case 'timeout':
-        return '線上查詢逾時，例句與相似詞沒查到';
-      case 'rate_limited':
-        return '線上字典查詢次數達上限，例句與相似詞沒查到';
-      case 'invalid_data':
-        return '線上字典資料異常，例句與相似詞沒查到';
-      case 'not_found':
-        return '線上查無例句與相似詞';
-      default:
-        return '線上例句與相似詞沒查到';
-    }
-  })();
+  const hasWarning = localFailed || !onlineOk;
 
   if (filledFields.length === 0 && exampleCandidates.length === 0) {
-    if (skippedExistingFields.length > 0 && onlineFailed) {
-      return {
-        tone: 'warn',
-        message: `已有內容的欄位未覆蓋；${onlineFailureNote}。`,
-      };
-    }
+    const parts = [];
     if (skippedExistingFields.length > 0) {
-      return {
-        tone: 'info',
-        message: '可填入的欄位皆已有內容，未覆蓋任何既有資料。',
-      };
+      parts.push('已有內容的欄位未覆蓋');
     }
-    if (onlineFailed) {
-      return {
-        tone: 'warn',
-        message: `${onlineFailureNote}，仍可手動填寫並儲存。`,
-      };
+    if (localFailed) {
+      parts.push(localFailureNote);
     }
+    if (!onlineOk) {
+      parts.push(onlineNote);
+    }
+    if (parts.length === 0) {
+      parts.push('可填入的欄位皆已有內容，未覆蓋任何既有資料');
+    }
+    return {
+      tone: hasWarning ? 'warn' : 'info',
+      message: `${parts.join('；')}。`,
+    };
   }
 
   const parts = [];
@@ -652,14 +783,17 @@ export function buildAutofillStatusMessage(lookupResult, patchResult) {
   if (exampleCandidates.length > 0) {
     parts.push(`查到 ${exampleCandidates.length} 句例句，可點選填入`);
   }
-  if (onlineFailed) {
-    parts.push(onlineFailureNote);
+  if (localFailed) {
+    parts.push(localFailureNote);
+  }
+  if (!onlineOk) {
+    parts.push(onlineNote);
   } else if (local?.found && exampleCandidates.length === 0 && !skippedExistingFields.includes('example')) {
     parts.push('線上沒有查到可用例句');
   }
 
   return {
-    tone: onlineFailed ? 'warn' : 'info',
+    tone: hasWarning ? 'warn' : 'info',
     message: `${parts.join('；')}。`,
   };
 }

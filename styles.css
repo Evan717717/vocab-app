@@ -1409,8 +1409,11 @@ textarea {
 
 .example-candidate-btn {
   width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
   text-align: left;
-  padding: 9px 11px;
+  padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface);
