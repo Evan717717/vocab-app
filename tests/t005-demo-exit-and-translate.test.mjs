@@ -1094,7 +1094,7 @@ test('AC-10: 離線、429、quotaFinished、警告文字、逾時、壞資料、
 // ============================================================================
 
 test('AC-11: 請求只含例句與 langpair、無權杖/email/cookie；快取上限 300 且寫不下不影響單字資料；設定含 MyMemory 說明', async () => {
-  const secretToken = 'github_pat_fake_secret_value_for_test';
+  const secretToken = 'fake-auth-token-value-for-test';
   const network = createMockNetwork();
   const app = await mountApp({ network, token: secretToken });
 

@@ -138,6 +138,41 @@ async function fetchJsonWithTimeout(url, { fetchImpl, signal, timeoutMs }) {
   }
 }
 
+const NAMED_HTML_ENTITIES = Object.freeze({
+  quot: '"',
+  apos: "'",
+  lt: '<',
+  gt: '>',
+  nbsp: ' ',
+  amp: '&',
+});
+
+export function decodeHtmlEntities(text) {
+  return String(text || '').replace(
+    /&(#x[0-9a-fA-F]+|#[0-9]+|quot|apos|lt|gt|nbsp|amp);/gi,
+    (match, token) => {
+      if (token.startsWith('#x') || token.startsWith('#X')) {
+        const cp = Number.parseInt(token.slice(2), 16);
+        if (Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff) {
+          return String.fromCodePoint(cp);
+        }
+        return match;
+      }
+      if (token.startsWith('#')) {
+        const cp = Number.parseInt(token.slice(1), 10);
+        if (Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff) {
+          return String.fromCodePoint(cp);
+        }
+        return match;
+      }
+      const lower = token.toLowerCase();
+      return Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, lower)
+        ? NAMED_HTML_ENTITIES[lower]
+        : match;
+    },
+  );
+}
+
 export function validateMyMemoryResponse(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     return { ok: false, reason: 'bad_data', message: '翻譯回應格式異常，請稍後重試' };
@@ -155,10 +190,15 @@ export function validateMyMemoryResponse(data) {
     return { ok: false, reason: 'api_error', message: '翻譯服務暫時無法使用，請稍後重試' };
   }
 
-  const translatedText = data.responseData && typeof data.responseData.translatedText === 'string'
+  const rawTranslatedText = data.responseData && typeof data.responseData.translatedText === 'string'
     ? data.responseData.translatedText.trim()
     : '';
 
+  if (!rawTranslatedText) {
+    return { ok: false, reason: 'bad_data', message: '沒有取得翻譯內容，請稍後重試' };
+  }
+
+  const translatedText = decodeHtmlEntities(rawTranslatedText).trim();
   if (!translatedText) {
     return { ok: false, reason: 'bad_data', message: '沒有取得翻譯內容，請稍後重試' };
   }

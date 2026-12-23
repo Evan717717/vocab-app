@@ -157,6 +157,7 @@ const state = {
   },
   syncStatus: 'idle', // idle | synced | pending | syncing | error | demo
   isSyncing: false,
+  isExitingDemo: false,
   syncQueued: false,
   isSavingWord: false,
   needsQueueRebuildOnToday: false,
@@ -180,7 +181,7 @@ const state = {
   translationRequestSeq: 0,
   translationAbortController: null,
   translationExpanded: false,
-  translationFailed: false,
+  translationCanCollapse: false,
   selectedPos: [],
   extraPosOptions: [],
   todayStr: getTodayDateStr(),
@@ -396,13 +397,33 @@ function getActiveViewId() {
   return 'setup-view';
 }
 
+function isValidStreakDate(dateStr, todayStr = getTodayDateStr()) {
+  if (typeof dateStr !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return false;
+  }
+  return dateStr <= todayStr;
+}
+
 function updateStreakForToday(todayStr = getEffectiveTodayStr()) {
+  // 範例模式不可讀寫真實的連續天數與最後複習日期（PR #10 Review #1）
+  if (getCurrentMode() === 'demo') return;
+
   const today = todayStr;
-  if (state.meta.lastReviewDate === today) return;
+  const lastDate = state.meta.lastReviewDate;
+
+  // 若裝置先前被寫入晚於今天的未來日期，視為無效日期，從 1 開始
+  if (!isValidStreakDate(lastDate, today)) {
+    state.meta.streakCount = 1;
+    state.meta.lastReviewDate = today;
+    saveMeta(state.meta);
+    return;
+  }
+
+  if (lastDate === today) return;
 
   const yesterdayStr = addDays(today, -1);
 
-  if (state.meta.lastReviewDate === yesterdayStr) {
+  if (lastDate === yesterdayStr) {
     state.meta.streakCount = (state.meta.streakCount || 0) + 1;
   } else {
     state.meta.streakCount = 1;
@@ -422,7 +443,10 @@ function renderTopbar() {
     el['remaining-badge'].textContent = '今日已完成';
   }
 
-  if (state.meta.streakCount > 0) {
+  const showRealStreak = getCurrentMode() !== 'demo'
+    && state.meta.streakCount > 0
+    && (!state.meta.lastReviewDate || isValidStreakDate(state.meta.lastReviewDate, getTodayDateStr()));
+  if (showRealStreak) {
     el['streak-badge'].textContent = `連續 ${state.meta.streakCount} 天`;
     el['streak-badge'].classList.remove('hidden');
   } else {
@@ -486,7 +510,7 @@ function resetExampleTranslationUI() {
     state.translationAbortController = null;
   }
   state.translationExpanded = false;
-  state.translationFailed = false;
+  state.translationCanCollapse = false;
   if (el['back-example-translation']) {
     el['back-example-translation'].innerHTML = '';
     el['back-example-translation'].classList.add('hidden');
@@ -496,6 +520,10 @@ function resetExampleTranslationUI() {
     el['back-translate-example-btn'].setAttribute('aria-expanded', 'false');
     el['back-translate-example-btn'].disabled = false;
   }
+}
+
+function isRetryableTranslationFailure(item) {
+  return Boolean(item && !item.ok && item.reason !== 'too_long');
 }
 
 function renderExampleTranslationBox(results, { loading = false } = {}) {
@@ -512,7 +540,10 @@ function renderExampleTranslationBox(results, { loading = false } = {}) {
     return;
   }
 
-  const hasSuccess = Array.isArray(results) && results.some((item) => item.ok);
+  const list = Array.isArray(results) ? results : [];
+  const hasSuccess = list.some((item) => item.ok);
+  const hasRetryableFailure = list.some(isRetryableTranslationFailure);
+
   if (hasSuccess) {
     const meta = document.createElement('div');
     meta.className = 'translation-meta';
@@ -520,10 +551,21 @@ function renderExampleTranslationBox(results, { loading = false } = {}) {
     badge.className = 'translation-badge';
     badge.textContent = '機器翻譯';
     meta.appendChild(badge);
+    if (hasRetryableFailure) {
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'translation-retry-btn';
+      retryBtn.textContent = '重試';
+      retryBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        runExampleTranslation();
+      });
+      meta.appendChild(retryBtn);
+    }
     container.appendChild(meta);
   }
 
-  for (const item of (results || [])) {
+  for (const item of list) {
     const p = document.createElement('p');
     if (item.ok) {
       p.className = 'translation-line';
@@ -539,15 +581,9 @@ function renderExampleTranslationBox(results, { loading = false } = {}) {
   container.classList.remove('hidden');
 }
 
-async function handleToggleExampleTranslation() {
+async function runExampleTranslation() {
   const currentWord = state.dueQueue[0];
   if (!currentWord || !currentWord.example || !currentWord.example.trim()) {
-    return;
-  }
-
-  // 已展開且不是失敗狀態（或正在查詢中）時，再點一次收起並取消查詢
-  if (state.translationExpanded && !state.translationFailed) {
-    resetExampleTranslationUI();
     return;
   }
 
@@ -567,7 +603,7 @@ async function handleToggleExampleTranslation() {
   const controller = new AbortController();
   state.translationAbortController = controller;
   state.translationExpanded = true;
-  state.translationFailed = false;
+  state.translationCanCollapse = true;
 
   if (el['back-translate-example-btn']) {
     el['back-translate-example-btn'].textContent = '翻譯中…';
@@ -596,13 +632,30 @@ async function handleToggleExampleTranslation() {
   }
 
   state.translationAbortController = null;
-  state.translationFailed = outcome.hasFailure;
+  const hasRetryableFailure = outcome.results.some(isRetryableTranslationFailure);
+  // 只要顯示任何翻譯，或失敗項目皆不可重試（如太長），主按鈕為「收起翻譯」；全部失敗且可重試時才維持「重試翻譯」
+  const allFailedAndRetryable = !outcome.hasSuccess && hasRetryableFailure;
+  state.translationCanCollapse = !allFailedAndRetryable;
   renderExampleTranslationBox(outcome.results);
 
   if (el['back-translate-example-btn']) {
-    el['back-translate-example-btn'].textContent = outcome.hasFailure ? '重試翻譯' : '收起翻譯';
+    el['back-translate-example-btn'].textContent = allFailedAndRetryable ? '重試翻譯' : '收起翻譯';
     el['back-translate-example-btn'].setAttribute('aria-expanded', 'true');
   }
+}
+
+async function handleToggleExampleTranslation() {
+  const currentWord = state.dueQueue[0];
+  if (!currentWord || !currentWord.example || !currentWord.example.trim()) {
+    return;
+  }
+
+  if (state.translationExpanded && state.translationCanCollapse) {
+    resetExampleTranslationUI();
+    return;
+  }
+
+  await runExampleTranslation();
 }
 
 function renderCardContent(word) {
@@ -1160,68 +1213,84 @@ async function loadDemoSamples() {
 }
 
 async function exitDemoMode() {
-  if (getCurrentMode() !== 'demo') return true;
-  stopSpeaking();
-  resetExampleTranslationUI();
-  hideDemoSwitchConfirm();
-
-  if (getActiveViewId() === 'word-form-view') {
-    if (state.wordFormMode === 'add') {
-      syncAddDraftFromDom();
-    } else {
-      state.editAutofillState = createEmptyAutofillState();
-      state.editingWordId = null;
-      state.editingOriginalSnapshot = null;
-      state.wordFormMode = 'add';
-    }
-    cancelActiveAutofill();
-    hideDiscardBanner();
-    clearWordFormError();
-  }
-
-  const token = getToken();
-  if (!token) {
-    state.meta.mode = 'github';
-    saveMeta(state.meta);
-    state.words = [];
-    state.dueQueue = [];
-    state.sessionTotal = 0;
-    state.sessionReviewed = 0;
-    state.pending = loadPendingChanges('github');
-    state.undoGuards = loadUndoGuards();
-    updateSyncIndicator();
-    showView('setup-view');
-    return true;
-  }
+  if (getCurrentMode() !== 'demo' || state.isExitingDemo) return false;
+  state.isExitingDemo = true;
 
   const previousView = getActiveViewId();
-
-  if (isBrowserOffline()) {
-    const cached = loadCachedWords('github');
-    if (cached && cached.length > 0) {
-      state.pending = loadPendingChanges('github');
-      state.undoGuards = loadUndoGuards();
-      state.meta.mode = 'github';
-      saveMeta(state.meta);
-      state.words = mergeWords(cached, state.pending);
-      updateSyncIndicator('error', '離線快取');
-      rebuildQueueFromWords();
-      showToast('目前離線，已載入本機快取單字庫', 3500);
-      return true;
+  const clearEditStateOnExit = () => {
+    if (previousView === 'word-form-view') {
+      if (state.wordFormMode === 'edit') {
+        state.editAutofillState = createEmptyAutofillState();
+        state.editingWordId = null;
+        state.editingOriginalSnapshot = null;
+        state.wordFormMode = 'add';
+      }
+      cancelActiveAutofill();
+      hideDiscardBanner();
+      clearWordFormError();
     }
-    updateSyncIndicator();
-    showToast('目前離線且沒有本機單字快取，暫時留在範例模式', 4000);
-    return false;
-  }
+  };
 
   try {
-    await loadFromGitHub(token);
-    return true;
-  } catch (err) {
-    showView(previousView);
-    updateSyncIndicator();
-    showToast(`無法連線 GitHub 且沒有本機快取，暫時留在範例模式（${err.message || '連線失敗'}）`, 4200);
-    return false;
+    stopSpeaking();
+    resetExampleTranslationUI();
+    hideDemoSwitchConfirm();
+
+    // 若在範例模式新增畫面，先保存範例草稿（不破壞表單狀態，失敗時仍可繼續輸入）
+    if (previousView === 'word-form-view' && state.wordFormMode === 'add') {
+      syncAddDraftFromDom();
+    }
+
+    const token = getToken();
+    if (!token) {
+      clearEditStateOnExit();
+      state.meta.mode = 'github';
+      saveMeta(state.meta);
+      state.words = [];
+      state.dueQueue = [];
+      state.sessionTotal = 0;
+      state.sessionReviewed = 0;
+      state.pending = loadPendingChanges('github');
+      state.undoGuards = loadUndoGuards();
+      updateSyncIndicator();
+      showView('setup-view');
+      return true;
+    }
+
+    if (isBrowserOffline()) {
+      const cached = loadCachedWords('github');
+      if (cached && cached.length > 0) {
+        clearEditStateOnExit();
+        state.pending = loadPendingChanges('github');
+        state.undoGuards = loadUndoGuards();
+        state.meta.mode = 'github';
+        saveMeta(state.meta);
+        state.words = mergeWords(cached, state.pending);
+        updateSyncIndicator('error', '離線快取');
+        rebuildQueueFromWords();
+        showToast('目前離線，已載入本機快取單字庫', 3500);
+        return true;
+      }
+      updateSyncIndicator();
+      showToast('目前離線且沒有本機單字快取，暫時留在範例模式', 4000);
+      return false;
+    }
+
+    try {
+      const loaded = await loadFromGitHub(token);
+      if (loaded) {
+        clearEditStateOnExit();
+        return true;
+      }
+      return false;
+    } catch (err) {
+      showView(previousView);
+      updateSyncIndicator();
+      showToast(`無法連線 GitHub 且沒有本機快取，暫時留在範例模式（${err.message || '連線失敗'}）`, 4200);
+      return false;
+    }
+  } finally {
+    state.isExitingDemo = false;
   }
 }
 

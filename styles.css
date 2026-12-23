@@ -226,6 +226,11 @@ textarea {
   box-shadow: var(--shadow-card);
   z-index: 90;
   text-align: center;
+  pointer-events: none;
+}
+
+.app-shell[data-mode="demo"] .toast {
+  top: max(154px, calc(env(safe-area-inset-top) + 146px));
 }
 
 /* 主舞台 */
@@ -708,13 +713,15 @@ textarea {
 .speak-pill-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
+  min-height: 44px;
   border: 1px solid var(--border);
   background: var(--surface-subtle);
   color: var(--text-secondary);
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   font-weight: 600;
-  padding: 5px 10px;
+  padding: 8px 12px;
   border-radius: 999px;
   cursor: pointer;
 }
@@ -1483,15 +1490,19 @@ textarea {
   min-width: 0;
 }
 
+.discard-banner-actions .btn-sm {
+  min-height: 44px;
+}
+
 .demo-exit-btn {
   flex-shrink: 0;
-  min-height: 34px;
-  padding: 6px 12px;
+  min-height: 44px;
+  padding: 8px 14px;
   border-radius: 999px;
   border: none;
   background: var(--accent);
   color: #FFFFFF;
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
@@ -1503,7 +1514,7 @@ textarea {
 }
 
 .app-shell[data-mode="demo"] .card-stage {
-  max-height: calc(100dvh - 322px - max(10px, env(safe-area-inset-top)) - max(10px, env(safe-area-inset-bottom)));
+  max-height: calc(100dvh - 332px - max(10px, env(safe-area-inset-top)) - max(10px, env(safe-area-inset-bottom)));
 }
 
 /* 例句翻譯（T-005） */
@@ -1545,6 +1556,26 @@ textarea {
   font-weight: 700;
   background: var(--accent-soft);
   color: var(--accent-text);
+}
+
+.translation-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--accent-text);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.translation-retry-btn:active {
+  transform: scale(0.96);
 }
 
 .translation-line {
