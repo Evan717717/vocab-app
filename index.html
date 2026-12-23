@@ -224,6 +224,39 @@
         </div>
       </section>
 
+      <!-- 4b. 搜尋畫面（T-008） -->
+      <section id="search-view" class="panel-card search-view hidden" aria-labelledby="search-title">
+        <div class="search-header">
+          <h1 id="search-title" class="search-title">搜尋</h1>
+          <div class="search-input-wrap">
+            <input
+              id="search-input"
+              class="text-input search-input"
+              type="search"
+              autocomplete="off"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+              aria-label="搜尋單字或中文解釋"
+              placeholder="搜尋英文單字或中文解釋"
+            >
+          </div>
+          <p id="search-status" class="search-status hidden" aria-live="polite"></p>
+        </div>
+        <div id="search-results-scroll" class="search-results-scroll">
+          <div id="search-intro" class="search-intro">
+            <p id="search-total-count" class="search-total-count"></p>
+            <p class="search-intro-hint">輸入英文單字、片語或中文解釋開始搜尋。</p>
+          </div>
+          <div id="search-results-list" class="search-results-list" role="list"></div>
+          <div id="search-empty-state" class="search-empty-state hidden">
+            <p id="search-empty-text" class="search-empty-text"></p>
+            <button id="search-add-word-btn" class="btn-secondary search-add-btn" type="button">新增這個字</button>
+          </div>
+          <button id="search-load-more-btn" class="btn-secondary search-load-more-btn hidden" type="button">顯示更多</button>
+        </div>
+      </section>
+
       <!-- 5. 新增／編輯單字畫面（共用表單） -->
       <section id="word-form-view" class="panel-card word-form-view hidden" aria-labelledby="word-form-title">
         <div class="word-form-header">
@@ -324,6 +357,17 @@
             <button id="word-form-cancel-btn" class="btn-secondary hidden" type="button">取消</button>
             <button id="word-form-save-btn" class="btn-primary" type="submit">儲存</button>
           </div>
+
+          <div id="word-form-reset-section" class="word-form-reset-section hidden">
+            <button id="word-form-reset-btn" class="btn-ghost word-form-reset-btn" type="button">重來</button>
+            <div id="word-form-reset-banner" class="discard-banner hidden" role="alert">
+              <p id="word-form-reset-text" class="discard-banner-text"></p>
+              <div class="discard-banner-actions">
+                <button id="word-form-reset-cancel-btn" class="btn-secondary btn-sm" type="button">取消</button>
+                <button id="word-form-reset-confirm-btn" class="btn-danger-ghost btn-sm" type="button">確定重來</button>
+              </div>
+            </div>
+          </div>
         </form>
       </section>
     </main>
@@ -337,6 +381,13 @@
           <line x1="7" y1="13" x2="13" y2="13"></line>
         </svg>
         <span>今日</span>
+      </button>
+      <button id="nav-search-btn" class="nav-btn" type="button">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="6"></circle>
+          <path d="m16 16 4 4"></path>
+        </svg>
+        <span>搜尋</span>
       </button>
       <button id="nav-add-btn" class="nav-btn" type="button">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

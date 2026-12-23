@@ -290,3 +290,29 @@ export function applyWordEdit(latestWord, originalSnapshot, formValues, updatedA
     },
   };
 }
+
+/**
+ * 讓單字重新開始背（T-008）：
+ * - level 設為 2
+ * - due 設為明天（todayStr + 1 天）
+ * - updatedAt 更新
+ * - lastReviewed、內容與其他欄位全部保持不變
+ *
+ * @param {object} word
+ * @param {string} todayStr - YYYY-MM-DD
+ * @param {object} [options]
+ * @param {string} [options.nowIso]
+ * @returns {object}
+ */
+export function resetWordForReview(word, todayStr, options = {}) {
+  if (!word || typeof word !== 'object') {
+    throw new Error('word must be an object');
+  }
+  const nowIso = options.nowIso || new Date().toISOString();
+  return {
+    ...word,
+    level: MIN_ACTIVE_LEVEL,
+    due: addDays(todayStr, 1),
+    updatedAt: nowIso,
+  };
+}

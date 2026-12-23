@@ -741,8 +741,9 @@ test('T-007 AC-12 & 規格守衛: 無 light-dark()、SVG 類別專屬前綴不�
     assert.ok(!css.toUpperCase().includes(oldHex), `styles.css 不應殘留舊配色 ${oldHex}`);
   }
 
-  // sw.js 已更新快取版本並加入 js/plant.js，且維持不快取 api.github.com 與 dict/
-  assert.match(sw, /vocab-app-shell-v6/);
+  // sw.js 已更新快取版本（v6 以上）並加入 js/plant.js，且維持不快取 api.github.com 與 dict/
+  const swVerMatch = sw.match(/vocab-app-shell-v(\d+)/);
+  assert.ok(swVerMatch && Number(swVerMatch[1]) >= 6, 'sw.js 快取版本應為 v6 或以上');
   assert.ok(sw.includes('./js/plant.js'), 'sw.js 應預先快取 ./js/plant.js');
   assert.ok(sw.includes("url.hostname === 'api.github.com'"));
   assert.ok(!sw.includes('./dict/'));
