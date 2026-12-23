@@ -11,19 +11,25 @@
   "lang": "zh-Hant",
   "icons": [
     {
-      "src": "./icons/icon-192.png",
+      "src": "./icons/icon-sprout-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
-      "src": "./icons/icon-512.png",
+      "src": "./icons/icon-sprout-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
-      "src": "./icons/icon.svg",
+      "src": "./icons/icon-sprout-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "./icons/icon-sprout.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"

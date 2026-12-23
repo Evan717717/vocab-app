@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vocab-app-shell-v7';
+const CACHE_NAME = 'vocab-app-shell-v8';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -18,9 +18,11 @@ const SHELL_ASSETS = [
   './js/audio.js',
   './js/sound.js',
   './samples/words.sample.json',
-  './icons/icon.svg',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
+  './icons/icon-sprout.svg',
+  './icons/apple-touch-icon-sprout-180.png',
+  './icons/icon-sprout-192.png',
+  './icons/icon-sprout-512.png',
+  './icons/icon-sprout-maskable-512.png',
 ];
 
 self.addEventListener('install', (event) => {
