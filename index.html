@@ -153,7 +153,7 @@
                   <div class="section-header-row">
                     <span class="section-label">例句</span>
                     <div class="section-header-actions">
-                      <button id="back-translate-example-btn" class="speak-pill-btn translate-pill-btn" type="button" aria-expanded="false" aria-controls="back-example-translation">
+                      <button id="back-translate-example-btn" class="speak-pill-btn translate-pill-btn hidden" type="button" aria-expanded="false" aria-controls="back-example-translation">
                         <span>翻譯</span>
                       </button>
                       <button id="back-speak-example-btn" class="speak-pill-btn" type="button" aria-label="唸出例句">
@@ -186,6 +186,18 @@
               </div>
             </div>
           </article>
+        </div>
+
+        <!-- 例句點字／片語查詢面板（T-010 / T-011） -->
+        <div id="word-lookup-panel" class="lookup-panel hidden" role="region" aria-label="單字查詢" aria-live="polite">
+          <div class="lookup-panel-header">
+            <div id="lookup-panel-title" class="lookup-panel-title"></div>
+            <div class="lookup-panel-header-actions">
+              <button id="lookup-select-phrase-btn" class="lookup-header-btn hidden" type="button">選片語</button>
+              <button id="lookup-close-btn" class="lookup-close-btn" type="button" aria-label="關閉查詢面板">✕</button>
+            </div>
+          </div>
+          <div id="lookup-panel-body" class="lookup-panel-body"></div>
         </div>
 
         <!-- 底部單手操作區 -->
