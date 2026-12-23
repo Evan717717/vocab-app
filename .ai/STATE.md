@@ -5,21 +5,22 @@
 - 專案根目錄：GitHub `Evan717717/vocab-app`（公開）
 - 資料 repo：`Evan717717/vocab-data`（Private）
 - 正式規格：docs/SPEC.md
-- 目前階段：T-009 已合併上線（main `28126b2`），等 Evan 實機驗收與決定下一個功能
-- 更新時間：2026-12-23T16:36+08:00
+- 目前階段：T-010＋T-011 待 Antigravity 實作（合成一個 PR）
+- 更新時間：2026-12-23T17:08+08:00
 - 協調方式：改由 Claude Projects 的協調者（coordinator）帶多個討論串（threads）；開場簡報見 .ai/handoffs/H-003.md
 
 ## 寫入持有人
 
-- 狀態：沒有進行中的實作任務
-- 最後寫入：PM（Claude），合併 T-009
+- 狀態：T-010＋T-011 交給 Antigravity（Gemini），只寫 `task/T-010`
+- 基準：`origin/claude/project-thread-bbk9v2` 最新版（程式同 main `28126b2`）
+- 最後寫入：PM（Claude），發出 T-010＋T-011
 
 ## 當前焦點
 
-- 目前任務：無
+- 目前任務：.ai/tasks/T-010.md，接著 .ai/tasks/T-011.md
 - 最新交接：.ai/handoffs/H-014.md（T-009）
 - 待使用者：實機驗收 T-001 AC-04、T-002 AC-09、T-003 AC-20 與 AC-21、T-004 AC-10、T-005 AC-14、T-006 AC-12、T-007 AC-13、T-008 AC-16、T-009 AC-06；確認 33 組重複（vocab-data/IMPORT-REPORT.md）
-- 下一個具體動作：由圖示討論串帶 Evan 換主畫面圖示；PM 收集實機驗收結果
+- 下一個具體動作：Antigravity 依序完成 T-010、T-011，開一個 PR 到 main，由 PM 審查
 
 ## 任務索引
 
@@ -34,5 +35,5 @@
 | T-007 | 畫面改成「盆栽」樣式 | 已合併上線，AC-13 待實機驗收 | PR #14 | .ai/tasks/T-007.md |
 | T-008 | 搜尋、編輯今天沒出現的單字、重來 | 已合併上線，AC-16 待實機驗收 | PR #16 | .ai/tasks/T-008.md |
 | T-009 | App 圖示換成「小苗」，並修正 T-008 留下的小問題 | 已合併上線，AC-06 待實機驗收 | PR #18 | .ai/tasks/T-009.md |
-| T-010 | 例句點單字、查片語，直接存成單字卡 | DRAFT，等 Evan 確認「自己選片語」改為備用 | — | .ai/tasks/T-010.md |
-| T-011 | 拆句子與例句文法說明 | DRAFT，「拆句子」待 Evan 確認 | — | .ai/tasks/T-011.md |
+| T-010 | 例句點單字、查片語，直接存成單字卡 | READY | Antigravity | .ai/tasks/T-010.md |
+| T-011 | 拆句子與例句文法說明 | READY，與 T-010 同一個 PR | Antigravity | .ai/tasks/T-011.md |
