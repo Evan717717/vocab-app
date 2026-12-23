@@ -227,6 +227,7 @@ const state = {
   editAutofillState: createEmptyAutofillState(),
   quickAddReturnCardId: null,
   quickAddReturnScrollTop: 0,
+  quickAddReturnExampleStates: null,
   quickAddOriginalSnapshot: null,
   quickAddAutofillState: createEmptyAutofillState(),
   lookupOpen: false,
@@ -780,15 +781,18 @@ function renderExampleTranslationBox(results, { loading = false } = {}) {
 
   const list = Array.isArray(results) ? results : [];
   const hasSuccess = list.some((item) => item.ok);
+  const hasMachineSuccess = list.some((item) => item.ok && !item.fromNote);
   const hasRetryableFailure = list.some(isRetryableTranslationFailure);
 
-  if (hasSuccess) {
+  if (hasSuccess && (hasMachineSuccess || hasRetryableFailure)) {
     const meta = document.createElement('div');
     meta.className = 'translation-meta';
-    const badge = document.createElement('span');
-    badge.className = 'translation-badge';
-    badge.textContent = '機器翻譯';
-    meta.appendChild(badge);
+    if (hasMachineSuccess) {
+      const badge = document.createElement('span');
+      badge.className = 'translation-badge';
+      badge.textContent = '機器翻譯';
+      meta.appendChild(badge);
+    }
     if (hasRetryableFailure) {
       const retryBtn = document.createElement('button');
       retryBtn.type = 'button';
@@ -850,11 +854,15 @@ async function runExampleTranslation() {
   renderExampleTranslationBox([], { loading: true });
 
   const mode = getCurrentMode();
+  const noteZhLines = new Set();
   const outcome = await translateExampleText(exampleSnapshot, {
     signal: controller.signal,
     getCached: (line) => {
       const note = notesManager.getNoteSync(line, mode);
-      if (note && note.zh) return note.zh;
+      if (note && note.zh) {
+        noteZhLines.add(line);
+        return note.zh;
+      }
       return getCachedExampleTranslation(line);
     },
     setCached: saveCachedExampleTranslation,
@@ -875,11 +883,16 @@ async function runExampleTranslation() {
   }
 
   state.translationAbortController = null;
-  const hasRetryableFailure = outcome.results.some(isRetryableTranslationFailure);
+  const annotatedResults = outcome.results.map((item) => (
+    item.ok && noteZhLines.has(item.source)
+      ? { ...item, fromNote: true }
+      : item
+  ));
+  const hasRetryableFailure = annotatedResults.some(isRetryableTranslationFailure);
   // 只要顯示任何翻譯，或失敗項目皆不可重試（如太長），主按鈕為「收起翻譯」；全部失敗且可重試時才維持「重試翻譯」
   const allFailedAndRetryable = !outcome.hasSuccess && hasRetryableFailure;
   state.translationCanCollapse = !allFailedAndRetryable;
-  renderExampleTranslationBox(outcome.results);
+  renderExampleTranslationBox(annotatedResults);
 
   if (el['back-translate-example-btn']) {
     el['back-translate-example-btn'].textContent = allFailedAndRetryable ? '重試翻譯' : '收起翻譯';
@@ -1476,7 +1489,10 @@ function renderExampleLineSentence(lineObj, lineIndex) {
   lineObj.wordButtons.clear();
   lineObj.chunkButtons.clear();
 
-  if (isSplit && note && Array.isArray(note.chunks) && note.chunks.length >= 2) {
+  const showChunks = Boolean(isSplit && note && Array.isArray(note.chunks) && note.chunks.length >= 2);
+  sentenceEl.classList.toggle('is-split', showChunks);
+
+  if (showChunks) {
     note.chunks.forEach((chunk, chunkIndex) => {
       if (chunkIndex > 0) {
         const sep = document.createElement('span');
@@ -1545,6 +1561,9 @@ async function runSingleWordFromChunk(wordText, rawLine, triggerEl = null) {
   state.lookupCardId = currentCard.id;
   state.lookupPhraseSelecting = false;
 
+  // 清空面板前先把焦點移到面板內的關閉按鈕，避免被移除按鈕造成焦點掉到頁面最外層（PR #20 #6）
+  el['lookup-close-btn']?.focus?.();
+
   showLookupPanelShell({
     title: wordText,
     showPhraseBtn: false,
@@ -1593,6 +1612,10 @@ async function runSingleWordFromChunk(wordText, rawLine, triggerEl = null) {
       exampleLine: rawLine,
     }));
   }
+
+  // 渲染完成後將焦點留在面板內（優先第一個操作按鈕，其次關閉按鈕）
+  const firstPanelBtn = body.querySelector?.('button') || el['lookup-close-btn'];
+  firstPanelBtn?.focus?.();
   scrollLookupTargetIntoView(triggerEl);
 }
 
@@ -1758,6 +1781,7 @@ function renderExampleLineTranslation(lineObj, { loading = false, result = null 
 async function handleToggleLineTranslation(lineObj, btnEl) {
   if (lineObj.translationOpen) {
     lineObj.translationOpen = false;
+    lineObj.translationResult = null;
     lineObj.translationReqSeq += 1;
     if (lineObj.translationAbort) {
       try { lineObj.translationAbort.abort(); } catch { /* ignore */ }
@@ -1776,18 +1800,16 @@ async function handleToggleLineTranslation(lineObj, btnEl) {
 
   // 有事先寫好的中文就直接顯示，不呼叫 MyMemory（T-011 #5 / AC-05）
   if (lineObj.note && lineObj.note.zh) {
-    renderExampleLineTranslation(lineObj, {
-      result: { ok: true, text: lineObj.note.zh, isMachine: false },
-    });
+    lineObj.translationResult = { ok: true, text: lineObj.note.zh, isMachine: false };
+    renderExampleLineTranslation(lineObj, { result: lineObj.translationResult });
     return;
   }
 
   // 沒有寫好的中文，走原本的快取與 MyMemory 流程
   const cached = getCachedExampleTranslation(lineObj.rawLine);
   if (typeof cached === 'string' && cached.trim()) {
-    renderExampleLineTranslation(lineObj, {
-      result: { ok: true, text: cached, isMachine: true },
-    });
+    lineObj.translationResult = { ok: true, text: cached, isMachine: true };
+    renderExampleLineTranslation(lineObj, { result: lineObj.translationResult });
     return;
   }
 
@@ -1815,13 +1837,11 @@ async function handleToggleLineTranslation(lineObj, btnEl) {
     } catch {
       // ignore
     }
-    renderExampleLineTranslation(lineObj, {
-      result: { ok: true, text: tr.text, isMachine: true },
-    });
+    lineObj.translationResult = { ok: true, text: tr.text, isMachine: true };
+    renderExampleLineTranslation(lineObj, { result: lineObj.translationResult });
   } else {
-    renderExampleLineTranslation(lineObj, {
-      result: { ok: false, message: tr.message || '翻譯暫時無法使用，請稍後重試' },
-    });
+    lineObj.translationResult = { ok: false, message: tr.message || '翻譯暫時無法使用，請稍後重試' };
+    renderExampleLineTranslation(lineObj, { result: lineObj.translationResult });
   }
 }
 
@@ -1832,7 +1852,6 @@ function renderExampleLineActions(lineObj, lineIndex) {
 
   const hasChunks = Boolean(note && Array.isArray(note.chunks) && note.chunks.length >= 2);
   const hasGrammar = Boolean(note && Array.isArray(note.grammar) && note.grammar.length > 0);
-  const hasNoteZh = Boolean(note && note.zh);
 
   if (hasChunks) {
     const splitBtn = document.createElement('button');
@@ -1867,41 +1886,67 @@ function renderExampleLineActions(lineObj, lineIndex) {
     actionsEl.appendChild(grammarBtn);
   }
 
-  // 只要這一行有任何說明（拆句、文法或寫好的整句翻譯）或多行例句時，提供每行獨立的「整句翻譯」並放在最後（T-011 #0, #5）
-  if (hasChunks || hasGrammar || hasNoteZh || state.lookupExampleLines.length > 1) {
-    const trBtn = document.createElement('button');
-    trBtn.type = 'button';
-    trBtn.className = 'example-note-btn example-line-translate-btn';
-    trBtn.textContent = '整句翻譯';
-    trBtn.setAttribute('aria-expanded', lineObj.translationOpen ? 'true' : 'false');
-    trBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      handleToggleLineTranslation(lineObj, trBtn);
-    });
-    actionsEl.appendChild(trBtn);
-  }
+  // 每一行一律在最後保留單一「整句翻譯」入口，無論有無說明（PR #20 #4）
+  const trBtn = document.createElement('button');
+  trBtn.type = 'button';
+  trBtn.className = 'example-note-btn example-line-translate-btn';
+  trBtn.textContent = '整句翻譯';
+  trBtn.setAttribute('aria-expanded', lineObj.translationOpen ? 'true' : 'false');
+  trBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    handleToggleLineTranslation(lineObj, trBtn);
+  });
+  actionsEl.appendChild(trBtn);
 
-  actionsEl.classList.toggle('hidden', actionsEl.children.length === 0);
+  actionsEl.classList.remove('hidden');
 }
 
 function refreshCurrentCardExampleNotes() {
   const mode = getCurrentMode();
   state.lookupExampleLines.forEach((lineObj, lineIndex) => {
-    const latestNote = notesManager.getNoteSync(lineObj.rawLine, mode);
-    const prevHasChunks = Boolean(lineObj.note?.chunks?.length >= 2);
-    const nextHasChunks = Boolean(latestNote?.chunks?.length >= 2);
-    lineObj.note = latestNote;
-    if (lineObj.isSplit && !nextHasChunks) {
-      lineObj.isSplit = false;
-      renderExampleLineSentence(lineObj, lineIndex);
-    } else if (prevHasChunks !== nextHasChunks) {
-      renderExampleLineActions(lineObj, lineIndex);
-    } else {
-      renderExampleLineActions(lineObj, lineIndex);
+    const prevNote = lineObj.note || null;
+    const latestNote = notesManager.getNoteSync(lineObj.rawLine, mode) || null;
+    const noteChanged = JSON.stringify(prevNote) !== JSON.stringify(latestNote);
+    if (!noteChanged) {
+      return;
     }
+
+    lineObj.note = latestNote;
+    const nextHasChunks = Boolean(latestNote && Array.isArray(latestNote.chunks) && latestNote.chunks.length >= 2);
+    const nextHasGrammar = Boolean(latestNote && Array.isArray(latestNote.grammar) && latestNote.grammar.length > 0);
+
+    // 說明內容有變更時，關閉這一句原本開啟的舊面板，避免與新段落對不上（PR #20 #2）
+    if (state.lookupOpen && state.lookupLineIndex === lineIndex) {
+      closeWordLookupPanel({ stopAudio: true });
+    }
+
+    if (lineObj.isSplit) {
+      if (!nextHasChunks) {
+        lineObj.isSplit = false;
+      }
+      lineObj.selectedChunkIndex = null;
+      renderExampleLineSentence(lineObj, lineIndex);
+    }
+
     if (lineObj.grammarOpen) {
+      if (!nextHasGrammar) {
+        lineObj.grammarOpen = false;
+      }
       renderExampleLineGrammar(lineObj);
     }
+
+    if (lineObj.translationOpen) {
+      if (latestNote && latestNote.zh) {
+        lineObj.translationResult = { ok: true, text: latestNote.zh, isMachine: false };
+        renderExampleLineTranslation(lineObj, { result: lineObj.translationResult });
+      } else if (lineObj.translationResult && !lineObj.translationResult.isMachine) {
+        lineObj.translationOpen = false;
+        lineObj.translationResult = null;
+        renderExampleLineTranslation(lineObj);
+      }
+    }
+
+    renderExampleLineActions(lineObj, lineIndex);
   });
 }
 
@@ -3928,6 +3973,7 @@ function clearQuickAddSessionState() {
   applyAutofillStateToDom(state.quickAddAutofillState);
   state.quickAddReturnCardId = null;
   state.quickAddReturnScrollTop = 0;
+  state.quickAddReturnExampleStates = null;
   state.quickAddOriginalSnapshot = null;
   state.wordFormMode = 'add';
   hideDiscardBanner();
@@ -3939,6 +3985,13 @@ function openQuickAddView({ word = '', pos = [], meaning = '', example = '' } = 
   const currentCard = state.dueQueue[0];
   const backScroll = el['card-back']?.querySelector?.('.back-scroll');
   const savedScrollTop = backScroll ? (backScroll.scrollTop || 0) : 0;
+  const savedExampleStates = state.lookupExampleLines.map((lineObj) => ({
+    rawLine: lineObj.rawLine,
+    isSplit: Boolean(lineObj.isSplit),
+    grammarOpen: Boolean(lineObj.grammarOpen),
+    translationOpen: Boolean(lineObj.translationOpen),
+    translationResult: lineObj.translationResult ? { ...lineObj.translationResult } : null,
+  }));
 
   closeWordLookupPanel({ stopAudio: true });
   stopAllAudio();
@@ -3950,6 +4003,7 @@ function openQuickAddView({ word = '', pos = [], meaning = '', example = '' } = 
   state.editingOriginalSnapshot = null;
   state.quickAddReturnCardId = currentCard ? currentCard.id : null;
   state.quickAddReturnScrollTop = savedScrollTop;
+  state.quickAddReturnExampleStates = savedExampleStates;
 
   const normalizedPos = normalizePosList(pos);
   state.quickAddOriginalSnapshot = {
@@ -4217,7 +4271,41 @@ function handleWordFormResetConfirm() {
   }
 }
 
-function restoreReviewView({ preferBackForWordId = null, restoreBackScrollTop = null } = {}) {
+function applyRestoredExampleStates(savedStates) {
+  if (!Array.isArray(savedStates) || savedStates.length === 0) return;
+  state.lookupExampleLines.forEach((lineObj, lineIndex) => {
+    const saved = savedStates[lineIndex];
+    if (!saved || saved.rawLine !== lineObj.rawLine) return;
+    const hasChunks = Boolean(lineObj.note && Array.isArray(lineObj.note.chunks) && lineObj.note.chunks.length >= 2);
+    const hasGrammar = Boolean(lineObj.note && Array.isArray(lineObj.note.grammar) && lineObj.note.grammar.length > 0);
+    if (saved.isSplit && hasChunks) {
+      lineObj.isSplit = true;
+      renderExampleLineSentence(lineObj, lineIndex);
+    }
+    if (saved.grammarOpen && hasGrammar) {
+      lineObj.grammarOpen = true;
+      renderExampleLineGrammar(lineObj);
+    }
+    if (saved.translationOpen) {
+      lineObj.translationOpen = true;
+      if (lineObj.note && lineObj.note.zh) {
+        lineObj.translationResult = { ok: true, text: lineObj.note.zh, isMachine: false };
+      } else if (saved.translationResult) {
+        lineObj.translationResult = { ...saved.translationResult };
+      }
+      if (lineObj.translationResult) {
+        renderExampleLineTranslation(lineObj, { result: lineObj.translationResult });
+      }
+    }
+    renderExampleLineActions(lineObj, lineIndex);
+  });
+}
+
+function restoreReviewView({
+  preferBackForWordId = null,
+  restoreBackScrollTop = null,
+  restoreExampleStates = null,
+} = {}) {
   state.reviewInputGuardUntil = Date.now() + REVIEW_INPUT_GUARD_MS;
 
   if (state.needsQueueRebuildOnToday || getEffectiveTodayStr() !== state.todayStr) {
@@ -4261,6 +4349,10 @@ function restoreReviewView({ preferBackForWordId = null, restoreBackScrollTop = 
     state.isFlipped = true;
   }
 
+  if (!cardChanged && state.isFlipped && restoreExampleStates) {
+    applyRestoredExampleStates(restoreExampleStates);
+  }
+
   el['card-front'].classList.toggle('hidden', state.isFlipped);
   el['card-back'].classList.toggle('hidden', !state.isFlipped);
   showView('review-view');
@@ -4269,6 +4361,7 @@ function restoreReviewView({ preferBackForWordId = null, restoreBackScrollTop = 
   } else if (restoreBackScrollTop !== null && state.isFlipped) {
     const backScroll = el['card-back']?.querySelector?.('.back-scroll');
     if (backScroll) {
+      void backScroll.offsetHeight;
       backScroll.scrollTop = restoreBackScrollTop;
     }
   }
@@ -4286,10 +4379,12 @@ function returnToCardBack() {
 function returnFromQuickAdd() {
   const returnCardId = state.quickAddReturnCardId;
   const savedScrollTop = state.quickAddReturnScrollTop;
+  const savedExampleStates = state.quickAddReturnExampleStates;
   clearQuickAddSessionState();
   restoreReviewView({
     preferBackForWordId: returnCardId,
     restoreBackScrollTop: savedScrollTop,
+    restoreExampleStates: savedExampleStates,
   });
 }
 

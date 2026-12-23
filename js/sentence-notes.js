@@ -782,6 +782,7 @@ export function createSentenceNotesManager({
 
   /**
    * 預先讀取目前與接下來幾張卡片的例句說明（不阻塞畫面）。
+   * 先讀本機保存並立刻回呼顯示，再於背景向 GitHub 檢查更新（PR #20 #3）。
    */
   async function prefetchCards(cards, { token = '', mode = 'github', onUpdated = null } = {}) {
     if (mode === 'demo' || !Array.isArray(cards) || cards.length === 0) return;
@@ -795,7 +796,35 @@ export function createSentenceNotesManager({
       }
     }
     if (prefixes.size === 0) return;
-    await Promise.all([...prefixes].map((p) => loadShard(p, token)));
+    const prefixList = [...prefixes];
+
+    // 階段一：先讀本機 IndexedDB 快取並立刻顯示，絕不等網路逾時
+    let loadedAnyLocal = false;
+    await Promise.all(prefixList.map(async (prefix) => {
+      if (memoryShards.has(prefix)) {
+        loadedAnyLocal = true;
+        return;
+      }
+      try {
+        const fromStore = await store.getShard(prefix);
+        if (myEpoch !== epoch) return;
+        if (fromStore && fromStore.items && typeof fromStore.items === 'object') {
+          memoryShards.set(prefix, { sha: fromStore.sha || '', items: fromStore.items });
+          loadedAnyLocal = true;
+        }
+      } catch {
+        // ignore local read error
+      }
+    }));
+
+    if (myEpoch !== epoch) return;
+    if (loadedAnyLocal && typeof onUpdated === 'function') {
+      onUpdated();
+    }
+
+    // 階段二：背景檢查遠端更新（不阻塞階段一已顯示的本機說明）
+    if (!token || isOffline()) return;
+    await Promise.all(prefixList.map((p) => loadShard(p, token)));
     if (myEpoch === epoch && typeof onUpdated === 'function') {
       onUpdated();
     }

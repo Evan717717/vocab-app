@@ -2707,16 +2707,25 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
+.example-line-sentence.is-split {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 2px;
+}
+
 .example-chunk-btn {
-  display: inline;
-  padding: 3px 6px;
-  margin: 2px 0;
-  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 6px 10px;
+  margin: 0;
+  border-radius: 10px;
   border: 1.5px solid var(--line);
   background: var(--soft);
   color: var(--ink);
   font: inherit;
-  line-height: 1.85;
+  line-height: 1.45;
   cursor: pointer;
   text-align: left;
   -webkit-tap-highlight-color: transparent;
