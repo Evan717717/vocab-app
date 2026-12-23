@@ -177,6 +177,8 @@ const state = {
   isSyncing: false,
   isExitingDemo: false,
   syncQueued: false,
+  preserveDueOrderOnNextSync: false,
+  preserveDueOrderOnQueuedSync: false,
   isSavingWord: false,
   needsQueueRebuildOnToday: false,
   wordFormMode: 'add', // add | edit
@@ -218,6 +220,7 @@ const state = {
   lastNonLoadingView: 'setup-view',
   tokenEpoch: 0,
   activeModeLoad: null,
+  pendingInitialGithubReload: false,
 };
 
 let modeLoadSeq = 0;
@@ -1256,7 +1259,12 @@ function onInvalidatedSyncLockReleased() {
   }
   if (state.syncQueued) {
     state.syncQueued = false;
+    const nextPreserveDueOrder = state.preserveDueOrderOnQueuedSync;
+    state.preserveDueOrderOnQueuedSync = false;
     if (getCurrentMode() === 'github' && getToken() && getPendingCount() > 0 && !isBrowserOffline()) {
+      if (nextPreserveDueOrder) {
+        state.preserveDueOrderOnNextSync = true;
+      }
       syncNow({ silent: true, queueIfBusy: true });
     }
   }
@@ -1332,6 +1340,8 @@ async function syncNow({ silent = false, queueIfBusy = false } = {}) {
     // 若等待同步回應期間使用者已清除權杖，絕不可覆蓋設定畫面或顯示真實單字（T-006 #9）
     if (syncTokenEpoch !== state.tokenEpoch || !getToken()) {
       state.syncQueued = false;
+      state.preserveDueOrderOnNextSync = false;
+      state.preserveDueOrderOnQueuedSync = false;
       updateSyncIndicator();
       return false;
     }
@@ -1339,6 +1349,8 @@ async function syncNow({ silent = false, queueIfBusy = false } = {}) {
     // 若等待同步回應期間使用者已切到範例模式，不得更動目前模式的記憶體狀態、清單與畫面
     if (getCurrentMode() !== 'github') {
       state.syncQueued = false;
+      state.preserveDueOrderOnNextSync = false;
+      state.preserveDueOrderOnQueuedSync = false;
       updateSyncIndicator();
       return true;
     }
@@ -1362,7 +1374,12 @@ async function syncNow({ silent = false, queueIfBusy = false } = {}) {
     // 若同步進行中又有新增／編輯排隊等待同步，立即再同步一次
     if (state.syncQueued) {
       state.syncQueued = false;
+      const nextPreserveDueOrder = state.preserveDueOrderOnQueuedSync;
+      state.preserveDueOrderOnQueuedSync = false;
       if (getCurrentMode() === 'github' && getToken() && getPendingCount() > 0 && !isBrowserOffline()) {
+        if (nextPreserveDueOrder) {
+          state.preserveDueOrderOnNextSync = true;
+        }
         return syncNow({ silent: true, queueIfBusy: true });
       }
     }
@@ -1370,6 +1387,8 @@ async function syncNow({ silent = false, queueIfBusy = false } = {}) {
   } catch (err) {
     state.isSyncing = false;
     state.syncQueued = false;
+    state.preserveDueOrderOnNextSync = false;
+    state.preserveDueOrderOnQueuedSync = false;
     if (syncTokenEpoch !== state.tokenEpoch || !getToken()) {
       updateSyncIndicator();
       return false;
@@ -1393,6 +1412,7 @@ async function syncNow({ silent = false, queueIfBusy = false } = {}) {
 async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSuccess = false } = {}) {
   const reqId = ++modeLoadSeq;
   activeTokenSaveSeq += 1; // 新的模式讀取使先前進行中的儲存權杖作廢
+  state.pendingInitialGithubReload = false;
   const loadTokenEpoch = state.tokenEpoch;
 
   // 啟動或返回時若有待同步資料且已有本機快取：先顯示本機快取讓使用者立即複習，
@@ -1610,6 +1630,7 @@ async function saveTokenFromSettings(token) {
     // 驗證成功：接管並使較早的讀取作廢
     modeLoadSeq += 1;
     state.activeModeLoad = null;
+    state.pendingInitialGithubReload = false;
 
     saveToken(token);
     saveCachedWords(words, 'github');
@@ -1659,13 +1680,14 @@ async function saveTokenFromSettings(token) {
 
 async function loadDemoSamples() {
   const interruptedInitialLoad = Boolean(
-    state.activeModeLoad
+    (state.activeModeLoad || state.pendingInitialGithubReload)
     && getCurrentMode() === 'github'
     && getToken()
     && state.words.length === 0,
   );
+  state.pendingInitialGithubReload = interruptedInitialLoad;
   const reqId = ++modeLoadSeq;
-  activeTokenSaveSeq += 1; // 切到範例模式使先前進行中的儲存權杖作廢
+  const demoTokenSaveSeq = ++activeTokenSaveSeq; // 切到範例模式使先前進行中的儲存權杖作廢
   state.activeModeLoad = null;
   const activeView = getActiveViewId();
   const previousView = activeView !== 'loading-view'
@@ -1679,9 +1701,10 @@ async function loadDemoSamples() {
     const res = await fetch('./samples/words.sample.json', { cache: 'no-store' });
     if (!res.ok) throw new Error(`無法讀取範例檔（HTTP ${res.status}）`);
     const sampleWords = await res.json();
-    if (reqId !== modeLoadSeq) {
+    if (reqId !== modeLoadSeq || demoTokenSaveSeq !== activeTokenSaveSeq) {
       return;
     }
+    state.pendingInitialGithubReload = false;
     state.meta.mode = 'demo';
     saveMeta(state.meta);
 
@@ -1699,12 +1722,13 @@ async function loadDemoSamples() {
     rebuildQueueFromWords();
     showToast('已載入 3 筆範例資料（不同步 GitHub）');
   } catch (err) {
-    if (reqId !== modeLoadSeq) {
+    if (reqId !== modeLoadSeq || demoTokenSaveSeq !== activeTokenSaveSeq) {
       return;
     }
     showToast(err.message || '載入範例資料失敗', 3500);
     const token = getToken();
     if (interruptedInitialLoad && getCurrentMode() === 'github' && token) {
+      state.pendingInitialGithubReload = false;
       try {
         await loadFromGitHub(token);
       } catch (reloadErr) {
@@ -1719,6 +1743,7 @@ async function loadDemoSamples() {
       }
       return;
     }
+    state.pendingInitialGithubReload = false;
     showView(previousView);
     updateSyncIndicator();
     if (previousView === 'review-view' && getCurrentMode() === 'github' && token && state.settings.accent === 'en-US') {
@@ -2789,6 +2814,9 @@ function openEditViewForWord(wordId, { returnTo = 'today' } = {}) {
   }
 
   showView('word-form-view');
+  if (el['word-form-view']) {
+    el['word-form-view'].scrollTop = 0;
+  }
 }
 
 function openEditView() {
@@ -3142,6 +3170,9 @@ function handleWordFormSubmit(e) {
     const wasFromSearch = state.editReturnTarget === 'search';
     if (wasFromSearch) {
       state.preserveDueOrderOnNextSync = true;
+      if (state.isSyncing) {
+        state.preserveDueOrderOnQueuedSync = true;
+      }
     }
     returnFromEdit();
     showToast(`已更新「${editedWord.word}」`);
@@ -3573,7 +3604,10 @@ function bindEvents() {
     activeTokenSaveSeq += 1;
     state.tokenEpoch += 1;
     state.activeModeLoad = null;
+    state.pendingInitialGithubReload = false;
     state.syncQueued = false;
+    state.preserveDueOrderOnNextSync = false;
+    state.preserveDueOrderOnQueuedSync = false;
     state.lastLoadFailed = false;
     clearToken();
     stopAllAudio();

@@ -1235,8 +1235,9 @@ test('T-008 AC-13 (#21 & #26) 與 resetWordForReview 純函式守衛', () => {
   assert.doesNotMatch(css, /\.front-center::before/);
   assert.doesNotMatch(css, /\.front-center::after/);
 
-  // #26: sw.js 更新快取版本至 v7 並預先快取 search.js 與範例檔
-  assert.match(sw, /vocab-app-shell-v7/);
+  // #26: sw.js 更新快取版本至 v7 以上並預先快取 search.js 與範例檔
+  const swVerMatch = sw.match(/vocab-app-shell-v(\d+)/);
+  assert.ok(swVerMatch && Number(swVerMatch[1]) >= 7, 'sw.js 快取版本應為 v7 或以上');
   assert.ok(sw.includes('./js/search.js'), 'sw.js 應預先快取 ./js/search.js');
   assert.ok(sw.includes('./samples/words.sample.json'), 'sw.js 應預先快取 ./samples/words.sample.json');
 
