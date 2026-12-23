@@ -41,6 +41,12 @@
       </div>
     </header>
 
+    <!-- 範例模式固定提示列 -->
+    <div id="demo-banner" class="demo-banner hidden" role="status" aria-live="polite">
+      <span class="demo-banner-text">範例資料</span>
+      <button id="demo-exit-btn" class="demo-exit-btn" type="button">回到我的單字庫</button>
+    </div>
+
     <!-- 錯誤 / 提示橫幅 -->
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
@@ -136,15 +142,21 @@
                 <div id="back-example-section" class="back-section hidden">
                   <div class="section-header-row">
                     <span class="section-label">例句</span>
-                    <button id="back-speak-example-btn" class="speak-pill-btn" type="button" aria-label="唸出例句">
-                      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-                      </svg>
-                      <span>唸例句</span>
-                    </button>
+                    <div class="section-header-actions">
+                      <button id="back-translate-example-btn" class="speak-pill-btn" type="button" aria-expanded="false" aria-controls="back-example-translation">
+                        <span>翻譯</span>
+                      </button>
+                      <button id="back-speak-example-btn" class="speak-pill-btn" type="button" aria-label="唸出例句">
+                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                        </svg>
+                        <span>唸例句</span>
+                      </button>
+                    </div>
                   </div>
                   <div id="back-example" class="example-text"></div>
+                  <div id="back-example-translation" class="example-translation hidden" aria-live="polite"></div>
                 </div>
 
                 <div id="back-similar-section" class="back-section hidden">
@@ -363,6 +375,13 @@
             <button id="settings-demo-btn" class="btn-ghost btn-sm" type="button">切換範例資料</button>
             <button id="settings-clear-token-btn" class="btn-danger-ghost btn-sm" type="button">清除本機權杖</button>
           </div>
+          <div id="settings-demo-confirm-banner" class="discard-banner hidden" role="alert">
+            <p class="discard-banner-text">你的單字不會受影響，隨時可以返回。</p>
+            <div class="discard-banner-actions">
+              <button id="settings-demo-cancel-btn" class="btn-secondary btn-sm" type="button">取消</button>
+              <button id="settings-demo-confirm-btn" class="btn-primary btn-sm" type="button">確認切換</button>
+            </div>
+          </div>
         </section>
 
         <!-- 發音設定 -->
@@ -410,9 +429,9 @@
 
         <!-- 資料來源、授權與隱私說明 -->
         <section id="settings-sources-section" class="settings-group settings-sources">
-          <h3 class="settings-heading">字典資料來源與隱私</h3>
+          <h3 class="settings-heading">字典與翻譯資料來源與隱私</h3>
           <p class="sources-note">
-            詞性與中文解釋使用 App 內建字典，查詢時不會送出資料。按自動填入時，會把這個單字送到 FreeDictionaryAPI.com 查例句與相似詞，不附帶 GitHub 權杖或其他欄位。
+            詞性與中文解釋使用 App 內建字典，查詢時不會送出資料。按自動填入時，會把這個單字送到 FreeDictionaryAPI.com 查例句與相似詞，不附帶 GitHub 權杖或其他欄位。按翻譯時，例句會送到 MyMemory，對方會長期保存送出的句子；不附帶 GitHub 權杖或其他欄位。
           </p>
           <ul class="sources-list">
             <li>
@@ -423,6 +442,9 @@
             </li>
             <li>
               <a href="https://freedictionaryapi.com/" target="_blank" rel="noopener noreferrer">FreeDictionaryAPI.com</a>
+            </li>
+            <li>
+              <a href="https://mymemory.translated.net/" target="_blank" rel="noopener noreferrer">MyMemory</a>（例句機器翻譯）
             </li>
           </ul>
         </section>

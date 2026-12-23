@@ -9,6 +9,7 @@ import { mergeWords } from './scheduler.js';
 export const DATA_OWNER = 'Evan717717';
 export const DATA_REPO = 'vocab-data';
 export const DATA_PATH = 'words.json';
+export const DEFAULT_GITHUB_READ_TIMEOUT_MS = 15000;
 
 const API_BASE = `https://api.github.com/repos/${DATA_OWNER}/${DATA_REPO}`;
 
@@ -76,47 +77,107 @@ async function readErrorMessage(response) {
   }
 }
 
+async function fetchGitHubJsonWithTimeout(url, options, timeoutMs = DEFAULT_GITHUB_READ_TIMEOUT_MS) {
+  const effectiveTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? timeoutMs
+    : DEFAULT_GITHUB_READ_TIMEOUT_MS;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  let timedOut = false;
+  let timer = null;
+  let rejectTimeout = null;
+
+  const timeoutPromise = new Promise((_, reject) => {
+    rejectTimeout = reject;
+  });
+
+  timer = setTimeout(() => {
+    timedOut = true;
+    try {
+      controller?.abort();
+    } catch {
+      // ignore
+    }
+    const err = new Error('連線 GitHub 逾時，請稍後再試。');
+    err.name = 'TimeoutError';
+    rejectTimeout(err);
+  }, effectiveTimeout);
+
+  try {
+    const fetchOptions = controller ? { ...options, signal: controller.signal } : options;
+    const res = await Promise.race([
+      fetch(url, fetchOptions),
+      timeoutPromise,
+    ]);
+
+    if (!res.ok) {
+      const msg = await Promise.race([
+        readErrorMessage(res),
+        timeoutPromise,
+      ]);
+      const err = new Error(formatApiError(res.status, msg));
+      err.status = res.status;
+      throw err;
+    }
+
+    return await Promise.race([
+      res.json(),
+      timeoutPromise,
+    ]);
+  } catch (err) {
+    if (timedOut || (err && err.name === 'TimeoutError')) {
+      const timeoutErr = new Error('連線 GitHub 逾時，請稍後再試。');
+      timeoutErr.name = 'TimeoutError';
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+  }
+}
+
 /**
  * 從 GitHub 讀取最新版 words.json 與其 sha。
+ * 讀取 Contents 與 Blob（含內容解析）皆套用 15 秒逾時。
  * @param {string} token
+ * @param {object} [options]
+ * @param {number} [options.timeoutMs]
  * @returns {Promise<{ words: Array<object>, sha: string }>}
  */
-export async function fetchWordsFromGitHub(token) {
+export async function fetchWordsFromGitHub(token, options = {}) {
   if (!token) {
     throw new Error('尚未設定 GitHub 權杖。');
   }
 
-  const res = await fetch(`${API_BASE}/contents/${DATA_PATH}`, {
-    method: 'GET',
-    headers: buildHeaders(token),
-    cache: 'no-store',
-  });
+  const timeoutMs = options && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+    ? options.timeoutMs
+    : DEFAULT_GITHUB_READ_TIMEOUT_MS;
 
-  if (!res.ok) {
-    const msg = await readErrorMessage(res);
-    const err = new Error(formatApiError(res.status, msg));
-    err.status = res.status;
-    throw err;
-  }
+  const data = await fetchGitHubJsonWithTimeout(
+    `${API_BASE}/contents/${DATA_PATH}`,
+    {
+      method: 'GET',
+      headers: buildHeaders(token),
+      cache: 'no-store',
+    },
+    timeoutMs,
+  );
 
-  const data = await res.json();
   const sha = data.sha;
   let base64Content = data.encoding === 'base64' ? data.content : '';
 
   // GitHub Contents API 對超過 1 MB 的檔案不回傳 content，改用 Git Blob API 讀取
   if (!base64Content && sha) {
-    const blobRes = await fetch(`${API_BASE}/git/blobs/${sha}`, {
-      method: 'GET',
-      headers: buildHeaders(token),
-      cache: 'no-store',
-    });
-    if (!blobRes.ok) {
-      const msg = await readErrorMessage(blobRes);
-      const err = new Error(formatApiError(blobRes.status, msg));
-      err.status = blobRes.status;
-      throw err;
-    }
-    const blobData = await blobRes.json();
+    const blobData = await fetchGitHubJsonWithTimeout(
+      `${API_BASE}/git/blobs/${sha}`,
+      {
+        method: 'GET',
+        headers: buildHeaders(token),
+        cache: 'no-store',
+      },
+      timeoutMs,
+    );
     base64Content = blobData.content || '';
   }
 
@@ -142,11 +203,13 @@ export function formatWordsJson(words) {
  * 若 pending 項目附帶 undoGuards，且遠端該字已被其他裝置更新（updatedAt 晚於復原基準），
  * 則不覆蓋遠端並回報 conflictedUndoWords。
  * 若遇到 409 衝突自動重試一次。
+ * 注意：僅讀取 GET 套用逾時，寫入 PUT 不加逾時以避免誤判寫入失敗。
  *
  * @param {string} token
  * @param {Record<string, object>} pendingMap
  * @param {object} [options]
  * @param {Record<string, string>} [options.undoGuards]
+ * @param {number} [options.readTimeoutMs]
  * @returns {Promise<{ words: Array<object>, sha: string, syncedIds: string[], skippedUndoIds: string[], conflictedUndoWords: Array<{ id: string, word: string }> }>}
  */
 export async function syncPendingToGitHub(token, pendingMap, options = {}) {
@@ -154,10 +217,13 @@ export async function syncPendingToGitHub(token, pendingMap, options = {}) {
   const undoGuards = options && options.undoGuards && typeof options.undoGuards === 'object'
     ? { ...options.undoGuards }
     : {};
+  const readOptions = options && Number.isFinite(options.readTimeoutMs) && options.readTimeoutMs > 0
+    ? { timeoutMs: options.readTimeoutMs }
+    : undefined;
   const allPendingIds = Object.keys(snapshot);
 
   if (allPendingIds.length === 0) {
-    const latest = await fetchWordsFromGitHub(token);
+    const latest = await fetchWordsFromGitHub(token, readOptions);
     return {
       ...latest,
       syncedIds: [],
@@ -167,7 +233,7 @@ export async function syncPendingToGitHub(token, pendingMap, options = {}) {
   }
 
   const attemptSync = async () => {
-    const { words: remoteWords, sha } = await fetchWordsFromGitHub(token);
+    const { words: remoteWords, sha } = await fetchWordsFromGitHub(token, readOptions);
     const remoteById = new Map(remoteWords.map((w) => [w && w.id, w]));
 
     const effectivePending = {};

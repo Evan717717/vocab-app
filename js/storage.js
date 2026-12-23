@@ -16,7 +16,10 @@ const KEYS = {
   DEMO_ADD_DRAFT: 'vocab_app_v1_demo_add_draft',
   SETTINGS: 'vocab_app_v1_settings',
   META: 'vocab_app_v1_meta',
+  EXAMPLE_TRANSLATIONS: 'vocab_app_v1_example_translations',
 };
+
+export const MAX_TRANSLATION_CACHE_ENTRIES = 300;
 
 function getWordsKey(mode = 'github') {
   return mode === 'demo' ? KEYS.DEMO_WORDS : KEYS.WORDS;
@@ -176,6 +179,33 @@ export function saveMeta(meta) {
   return safeSetJson(KEYS.META, meta || {});
 }
 
+const VALID_AUTOFILL_FIELDS = new Set(['pos', 'meaning', 'example', 'similar']);
+
+function normalizeDraftAutofill(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {
+      sourceWordKey: null,
+      autoFields: [],
+      pickedExample: null,
+      exampleCandidates: [],
+    };
+  }
+  return {
+    sourceWordKey: typeof raw.sourceWordKey === 'string' && raw.sourceWordKey.trim()
+      ? raw.sourceWordKey.trim()
+      : null,
+    autoFields: Array.isArray(raw.autoFields)
+      ? Array.from(new Set(raw.autoFields.filter((f) => typeof f === 'string' && VALID_AUTOFILL_FIELDS.has(f))))
+      : [],
+    pickedExample: typeof raw.pickedExample === 'string' && raw.pickedExample
+      ? raw.pickedExample
+      : null,
+    exampleCandidates: Array.isArray(raw.exampleCandidates)
+      ? raw.exampleCandidates.filter((s) => typeof s === 'string' && s)
+      : [],
+  };
+}
+
 export function loadAddDraft(mode = 'github') {
   const saved = safeGetJson(getAddDraftKey(mode), null);
   if (!saved || typeof saved !== 'object' || Array.isArray(saved)) {
@@ -189,6 +219,7 @@ export function loadAddDraft(mode = 'github') {
     similar: typeof saved.similar === 'string' ? saved.similar : '',
     note: typeof saved.note === 'string' ? saved.note : '',
     moreExpanded: Boolean(saved.moreExpanded),
+    autofill: normalizeDraftAutofill(saved.autofill),
   };
 }
 
@@ -200,6 +231,68 @@ export function saveAddDraft(draft, mode = 'github') {
 export function clearAddDraft(mode = 'github') {
   try {
     localStorage.removeItem(getAddDraftKey(mode));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadExampleTranslationEntries() {
+  const saved = safeGetJson(KEYS.EXAMPLE_TRANSLATIONS, []);
+  if (!Array.isArray(saved)) return [];
+  const entries = [];
+  for (const item of saved) {
+    if (
+      Array.isArray(item)
+      && item.length >= 2
+      && typeof item[0] === 'string'
+      && typeof item[1] === 'string'
+      && item[0]
+      && item[1]
+    ) {
+      entries.push([item[0], item[1]]);
+    }
+  }
+  return entries;
+}
+
+export function getCachedExampleTranslation(sentence) {
+  const key = String(sentence || '').trim();
+  if (!key) return null;
+  const entries = loadExampleTranslationEntries();
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    if (entries[i][0] === key) {
+      return entries[i][1];
+    }
+  }
+  return null;
+}
+
+export function saveCachedExampleTranslation(
+  sentence,
+  translation,
+  { maxEntries = MAX_TRANSLATION_CACHE_ENTRIES } = {},
+) {
+  const key = String(sentence || '').trim();
+  const value = String(translation || '').trim();
+  if (!key || !value) return false;
+
+  const limit = Number.isInteger(maxEntries) && maxEntries > 0
+    ? maxEntries
+    : MAX_TRANSLATION_CACHE_ENTRIES;
+
+  const entries = loadExampleTranslationEntries().filter(([k]) => k !== key);
+  entries.push([key, value]);
+  while (entries.length > limit) {
+    entries.shift();
+  }
+
+  // 快取寫不下時不可動到單字資料，直接回傳 false 讓畫面照常顯示翻譯
+  return safeSetJson(KEYS.EXAMPLE_TRANSLATIONS, entries);
+}
+
+export function clearExampleTranslations() {
+  try {
+    localStorage.removeItem(KEYS.EXAMPLE_TRANSLATIONS);
   } catch {
     // ignore
   }
