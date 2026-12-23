@@ -719,8 +719,8 @@ export function createSentenceNotesManager({
       return null;
     }
 
-    // 4. 若本機已有快取且 sha 沒變（或目前離線／無權杖）-> 直接用快取，不重讀
-    if (cached && ((remoteSha && cached.sha === remoteSha) || isOffline() || !token)) {
+    // 4. 若本機已有快取且 sha 沒變（或清單未取得／離線／無權杖）-> 直接用快取，不重讀
+    if (cached && ((remoteSha && cached.sha === remoteSha) || !manifestLoaded || isOffline() || !token)) {
       return cached.items;
     }
 
@@ -807,6 +807,7 @@ export function createSentenceNotesManager({
    * 預先讀取目前與接下來幾張卡片的例句說明（不阻塞畫面）。
    * 階段一：先讀本機保存並立刻回呼顯示（不等網路逾時）。
    * 階段二：先讀到說明清單（manifest）再決定要重讀哪些分檔；沒變的分檔不重讀（T-012 #13）。
+   *         若清單失敗（403/500/逾時），本機沒有的分檔仍照抓，本機已有的不重讀（PR #22 #5）。
    */
   async function prefetchCards(cards, { token = '', mode = 'github', onUpdated = null } = {}) {
     if (mode === 'demo' || !Array.isArray(cards) || cards.length === 0) return;
@@ -849,13 +850,18 @@ export function createSentenceNotesManager({
       onUpdated();
     }
 
-    // 階段二：先取得說明目錄清單（manifest）再決定要重讀哪些分檔，沒變的分檔絕不重讀
+    // 階段二：先取得說明目錄清單（manifest）再決定要重讀哪些分檔，沒變的分檔絕不重讀；
+    // 若清單失敗，僅抓取本機尚無快取的分檔，保留本機已有的分檔不重讀
     if (!token || isOffline()) return;
     if (!manifestLoaded) {
-      const mRes = await refreshManifest(token);
-      if (myEpoch !== epoch || !mRes.ok) return;
+      await refreshManifest(token);
+      if (myEpoch !== epoch) return;
     }
-    await Promise.all(prefixList.map((p) => loadShard(p, token)));
+    const targetPrefixes = manifestLoaded
+      ? prefixList
+      : prefixList.filter((p) => !memoryShards.has(p));
+    if (targetPrefixes.length === 0) return;
+    await Promise.all(targetPrefixes.map((p) => loadShard(p, token)));
     if (myEpoch === epoch && typeof onUpdated === 'function') {
       onUpdated();
     }

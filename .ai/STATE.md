@@ -5,22 +5,22 @@
 - 專案根目錄：GitHub `Evan717717/vocab-app`（公開）
 - 資料 repo：`Evan717717/vocab-data`（Private）
 - 正式規格：docs/SPEC.md
-- 目前階段：T-012 實作完成，PR 待 PM 審查（合併後待 Evan iPhone 實機驗收 AC-21）
-- 更新時間：2026-12-23T23:48+08:00
+- 目前階段：T-012 第一輪審查修正已完成，待 PM 覆核 PR #22（合併後待 Evan iPhone 實機驗收 AC-21）
+- 更新時間：2026-12-24T07:32+08:00
 - 協調方式：改由 Claude Projects 的協調者（coordinator）帶多個討論串（threads）；開場簡報見 .ai/handoffs/H-003.md
 
 ## 寫入持有人
 
-- 狀態：T-012 已由 Antigravity 完成並推至 `task/T-012`，交回 PM（Claude）審查 PR
+- 狀態：T-012 第一輪審查 5 項修正已由 Antigravity 推至 `task/T-012`，交回 PM（Claude）覆核 PR #22
 - 基準：`origin/claude/project-thread-bbk9v2`（`799aed2`）
-- 最後寫入：Antigravity（完成 T-012 完整版實作、測試、瀏覽器量測與截圖、H-016）
+- 最後寫入：Antigravity（完成 PR #22 第一輪審查 1～5 項修正、185/185 自動測試、Chrome 320/390 右緣與連點驗證、更新 H-016）
 
 ## 當前焦點
 
 - 目前任務：.ai/tasks/T-012.md
-- 最新交接：.ai/handoffs/H-016.md（T-012 完整版）
+- 最新交接：.ai/handoffs/H-016.md（T-012 完整版＋第一輪審查修正回執）
 - 待使用者：實機驗收 T-001 AC-04、T-002 AC-09、T-003 AC-20 與 AC-21、T-004 AC-10、T-005 AC-14、T-006 AC-12、T-007 AC-13、T-008 AC-16、T-009 AC-06、T-010 AC-15、T-011 AC-14、T-012 AC-21（待合併上線後）；確認 33 組重複（vocab-data/IMPORT-REPORT.md）
-- 下一個具體動作：PM（Claude）審查 `task/T-012` → `main` 的 PR；通過並合併後由 Evan 實機驗收 AC-21
+- 下一個具體動作：PM（Claude）覆核 PR #22；通過並合併後由 Evan 實機驗收 AC-21
 
 ## 任務索引
 

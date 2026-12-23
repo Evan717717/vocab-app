@@ -272,7 +272,12 @@ const state = {
   senseLineStates: new Map(),
   pendingSensesRefresh: false,
   targetHighlightSeq: 0,
+  suppressCardFlipUntil: 0,
+  lastSenseNextClickAt: 0,
+  todayReturnSnapshot: null,
 };
+
+const SENSE_DOUBLE_CLICK_GUARD_MS = 350;
 
 let modeLoadSeq = 0;
 let activeTokenSaveSeq = 0;
@@ -2207,12 +2212,24 @@ function saveCurrentSenseLineStates() {
   state.senseLineStates.set(state.senseIndex, captureCurrentExampleLineStates());
 }
 
+function computeWordContentKey(word) {
+  if (!word) return '';
+  return JSON.stringify([
+    word.word || '',
+    Array.isArray(word.pos) ? word.pos : [],
+    word.meaning || '',
+    word.example || '',
+  ]);
+}
+
 function resetSenseSessionState(cardId = null) {
   state.senseCardId = cardId;
   state.senseIndex = 0;
   state.senseRevealed = new Set([0]);
   state.senseLineStates = new Map();
   state.pendingSensesRefresh = false;
+  state.lastSenseNextClickAt = 0;
+  state.todayReturnSnapshot = null;
   state.targetHighlightSeq += 1;
 }
 
@@ -2466,18 +2483,25 @@ function renderCardSenseOrGeneralBack(word, { preserveSenseState = null } = {}) 
   state.activeSenses = info.multiSenses;
   state.activeSensesSignature = info.signature;
 
+  let preserved = false;
   if (info.multiSenses) {
-    if (
+    const canPreserve = Boolean(
       preserveSenseState
+      && (!preserveSenseState.cardId || preserveSenseState.cardId === word.id)
+      && (!preserveSenseState.contentKey || preserveSenseState.contentKey === computeWordContentKey(word))
+      && preserveSenseState.sensesSignature === info.signature
       && Number.isInteger(preserveSenseState.senseIndex)
       && preserveSenseState.senseIndex >= 0
       && preserveSenseState.senseIndex < info.multiSenses.length
-    ) {
+    );
+    if (canPreserve) {
       state.senseCardId = word.id;
       state.senseIndex = preserveSenseState.senseIndex;
       state.senseRevealed = new Set(preserveSenseState.senseRevealed || [0]);
       state.senseRevealed.add(0);
       state.senseLineStates = new Map(preserveSenseState.senseLineStates || []);
+      state.pendingSensesRefresh = false;
+      preserved = true;
     } else {
       resetSenseSessionState(word.id);
     }
@@ -2486,6 +2510,7 @@ function renderCardSenseOrGeneralBack(word, { preserveSenseState = null } = {}) 
     resetSenseSessionState(word.id);
     renderGeneralBackView(word, { hasValidSenses: info.hasValidSenses });
   }
+  return preserved;
 }
 
 function switchSense(nextIndex, { fromNextBtn = false, focusActiveTab = false } = {}) {
@@ -2493,6 +2518,10 @@ function switchSense(nextIndex, { fromNextBtn = false, focusActiveTab = false } 
   if (nextIndex < 0 || nextIndex >= state.activeSenses.length) return;
   const word = state.dueQueue[0];
   if (!word) return;
+
+  if (!fromNextBtn) {
+    state.lastSenseNextClickAt = 0;
+  }
 
   if (nextIndex === state.senseIndex) {
     if (focusActiveTab) {
@@ -2567,7 +2596,7 @@ function refreshCurrentCardSenses() {
 }
 
 function renderCardContent(word, { grow = false, preserveSenseState = null } = {}) {
-  if (!word) return;
+  if (!word) return false;
   state.renderedCardId = word.id;
   closeWordLookupPanel({ stopAudio: true });
   resetExampleTranslationUI();
@@ -2588,7 +2617,7 @@ function renderCardContent(word, { grow = false, preserveSenseState = null } = {
   el['back-word'].textContent = word.word || '';
   el['back-level'].textContent = `Lv. ${word.level}`;
 
-  renderCardSenseOrGeneralBack(word, { preserveSenseState });
+  const sensePreserved = renderCardSenseOrGeneralBack(word, { preserveSenseState });
 
   if (word.similar && word.similar.trim()) {
     el['back-similar'].textContent = word.similar;
@@ -2621,6 +2650,7 @@ function renderCardContent(word, { grow = false, preserveSenseState = null } = {
   // 預先下載目前與接下來 3 張卡片的單字與每一行例句錄音、以及例句拆句說明（非阻塞）
   prefetchUpcomingAudio();
   prefetchUpcomingNotes();
+  return sensePreserved;
 }
 
 function resetCardScrollPositions() {
@@ -4501,8 +4531,8 @@ function clearQuickAddSessionState() {
   clearWordFormError();
 }
 
-function snapshotSenseSessionState() {
-  if (!state.activeSenses || state.activeSenses.length < 2) return null;
+function snapshotSenseSessionState(word = state.dueQueue[0]) {
+  if (!state.activeSenses || state.activeSenses.length < 2 || !word) return null;
   saveCurrentSenseLineStates();
   const clonedLines = new Map();
   for (const [k, v] of state.senseLineStates.entries()) {
@@ -4512,9 +4542,26 @@ function snapshotSenseSessionState() {
     })));
   }
   return {
+    cardId: word.id,
+    contentKey: computeWordContentKey(word),
+    sensesSignature: state.activeSensesSignature,
     senseIndex: state.senseIndex,
     senseRevealed: new Set(state.senseRevealed),
     senseLineStates: clonedLines,
+  };
+}
+
+function captureTodayReturnSnapshotIfOnReview() {
+  if (getActiveViewId() !== 'review-view') return;
+  const currentWord = state.dueQueue[0];
+  if (!currentWord || state.renderedCardId !== currentWord.id) return;
+  const backScroll = el['card-back']?.querySelector?.('.back-scroll');
+  state.todayReturnSnapshot = {
+    cardId: currentWord.id,
+    contentKey: computeWordContentKey(currentWord),
+    scrollTop: backScroll ? (backScroll.scrollTop || 0) : 0,
+    exampleStates: captureCurrentExampleLineStates(),
+    senseState: snapshotSenseSessionState(currentWord),
   };
 }
 
@@ -4523,7 +4570,7 @@ function openQuickAddView({ word = '', pos = [], meaning = '', example = '' } = 
   const backScroll = el['card-back']?.querySelector?.('.back-scroll');
   const savedScrollTop = backScroll ? (backScroll.scrollTop || 0) : 0;
   const savedExampleStates = captureCurrentExampleLineStates();
-  const savedSenseState = snapshotSenseSessionState();
+  const savedSenseState = snapshotSenseSessionState(currentCard);
 
   closeWordLookupPanel({ stopAudio: true });
   stopAllAudio();
@@ -4588,6 +4635,7 @@ function openSearchView() {
     showDiscardBanner('search');
     return;
   }
+  captureTodayReturnSnapshotIfOnReview();
   if (activeView === 'word-form-view' && state.wordFormMode === 'add') {
     syncAddDraftFromDom();
     cancelActiveAutofill();
@@ -4643,6 +4691,7 @@ function openAddView() {
     showDiscardBanner('add');
     return;
   }
+  captureTodayReturnSnapshotIfOnReview();
   stopAllAudio();
   enterAddMode();
 }
@@ -4661,7 +4710,7 @@ function openEditViewForWord(wordId, { returnTo = 'today' } = {}) {
       cardId: latest.id,
       scrollTop: backScroll ? (backScroll.scrollTop || 0) : 0,
       exampleStates: captureCurrentExampleLineStates(),
-      senseState: snapshotSenseSessionState(),
+      senseState: snapshotSenseSessionState(latest),
     };
   }
   if (getActiveViewId() === 'word-form-view' && state.wordFormMode === 'add') {
@@ -4890,13 +4939,33 @@ function restoreReviewView({
   const expectedId = preferBackForWordId || state.renderedCardId;
   const cardChanged = !expectedId || currentWord.id !== expectedId;
 
+  const todaySnap = state.todayReturnSnapshot;
+  state.todayReturnSnapshot = null;
+  let effectiveSenseState = restoreSenseState;
+  let effectiveExampleStates = restoreExampleStates;
+  let effectiveScrollTop = restoreBackScrollTop;
+  if (
+    !cardChanged
+    && effectiveSenseState === null
+    && effectiveExampleStates === null
+    && todaySnap
+    && todaySnap.cardId === currentWord.id
+    && todaySnap.contentKey === computeWordContentKey(currentWord)
+  ) {
+    effectiveSenseState = todaySnap.senseState;
+    effectiveExampleStates = todaySnap.exampleStates;
+    if (effectiveScrollTop === null) {
+      effectiveScrollTop = todaySnap.scrollTop;
+    }
+  }
+
   const card = el.flashcard;
   card.classList.remove('anim-enter', 'anim-flip', 'anim-exit-left', 'anim-exit-right');
   card.style.transform = '';
   card.style.opacity = '';
 
-  renderCardContent(currentWord, {
-    preserveSenseState: !cardChanged ? restoreSenseState : null,
+  const sensePreserved = renderCardContent(currentWord, {
+    preserveSenseState: !cardChanged ? effectiveSenseState : null,
   });
 
   if (cardChanged) {
@@ -4905,20 +4974,22 @@ function restoreReviewView({
     state.isFlipped = true;
   }
 
-  if (!cardChanged && state.isFlipped && restoreExampleStates && !state.activeSenses) {
-    applyRestoredExampleStates(restoreExampleStates);
+  const sensesChangedWhileAway = Boolean(!cardChanged && effectiveSenseState && !sensePreserved);
+
+  if (!cardChanged && state.isFlipped && effectiveExampleStates && !state.activeSenses && !effectiveSenseState) {
+    applyRestoredExampleStates(effectiveExampleStates);
   }
 
   el['card-front'].classList.toggle('hidden', state.isFlipped);
   el['card-back'].classList.toggle('hidden', !state.isFlipped);
   showView('review-view');
-  if (cardChanged) {
+  if (cardChanged || sensesChangedWhileAway) {
     resetCardScrollPositions();
-  } else if (restoreBackScrollTop !== null && state.isFlipped) {
+  } else if (effectiveScrollTop !== null && state.isFlipped) {
     const backScroll = el['card-back']?.querySelector?.('.back-scroll');
     if (backScroll) {
       void backScroll.offsetHeight;
-      backScroll.scrollTop = restoreBackScrollTop;
+      backScroll.scrollTop = effectiveScrollTop;
     }
   }
   updateSkyState('review-view');
@@ -5389,6 +5460,8 @@ function bindEvents() {
   // 卡片翻面、發音與編輯
   el.flashcard.addEventListener('click', (e) => {
     if (e.target.closest('button')) return;
+    if (e.target.closest('.example-line-sentence, .example-text')) return;
+    if (Date.now() < state.suppressCardFlipUntil) return;
     const selection = window.getSelection?.().toString();
     if (selection) return;
     flipCard();
@@ -5684,12 +5757,21 @@ function bindEvents() {
   if (el['back-sense-reveal-btn']) {
     el['back-sense-reveal-btn'].addEventListener('click', (e) => {
       e.stopPropagation();
+      state.lastSenseNextClickAt = 0;
+      state.suppressCardFlipUntil = Date.now() + SENSE_DOUBLE_CLICK_GUARD_MS;
       handleRevealSenseMeaning();
     });
   }
   if (el['back-sense-next-btn']) {
     el['back-sense-next-btn'].addEventListener('click', (e) => {
       e.stopPropagation();
+      const now = Date.now();
+      if (now - state.lastSenseNextClickAt < SENSE_DOUBLE_CLICK_GUARD_MS) {
+        state.suppressCardFlipUntil = now + SENSE_DOUBLE_CLICK_GUARD_MS;
+        return;
+      }
+      state.lastSenseNextClickAt = now;
+      state.suppressCardFlipUntil = now + SENSE_DOUBLE_CLICK_GUARD_MS;
       if (state.activeSenses && state.senseIndex < state.activeSenses.length - 1) {
         switchSense(state.senseIndex + 1, { fromNextBtn: true });
       }
