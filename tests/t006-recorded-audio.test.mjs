@@ -1423,7 +1423,7 @@ test('本機保存 LRU 上限淘汰：超過上限時刪除最久沒用的錄音
 // AC-13: 第 9 點三項順手修正（T-005 審查遺留）
 // ============================================================================
 
-test('AC-13 (1): 讀取單字庫途中在設定儲存錯誤權杖，回到原本的非讀取畫面，不可停在 loading-view', async () => {
+test('AC-13 (1): 讀取單字庫途中在設定儲存錯誤權杖，原有效讀取不被丟棄並進入自己單字庫；在複習畫面存錯權杖則回到原畫面', async () => {
   const getGate = createGate();
   const network = createMockNetwork({ wordsGetGate: getGate });
   const app = await mountApp({ network, waitForInit: false });
@@ -1432,19 +1432,30 @@ test('AC-13 (1): 讀取單字庫途中在設定儲存錯誤權杖，回到原本
     await app.flush(2);
     assert.equal(app.el('loading-view').classList.contains('hidden'), false, '初始讀取中應在 loading-view');
 
-    // 讀取途中開設定輸入錯誤權杖並按儲存
+    // 首次讀取途中開設定輸入錯誤權杖並按儲存
     await app.el('settings-open-btn').click();
     app.el('settings-token-input').value = 'wrong-token-401';
     await app.el('settings-save-token-btn').click();
     await app.flush(6);
 
-    assert.equal(app.el('loading-view').classList.contains('hidden'), true, '不可停在 loading-view');
-    assert.equal(app.el('setup-view').classList.contains('hidden'), false, '應回到原本的 setup-view');
     // 原權杖未被覆蓋
     assert.equal(app.localStorage.getItem('vocab_app_v1_token'), 'test-token-t006-valid');
 
+    // 原先有效的讀取完成後，不應停在空的 setup-view 或 loading-view，應自動進入自己的單字庫
     getGate.resolve();
-    await app.flush(4);
+    await app.flush(8);
+    assert.equal(app.el('loading-view').classList.contains('hidden'), true, '不可停在 loading-view');
+    assert.equal(app.el('review-view').classList.contains('hidden'), false, '原權杖有效應回到自己的單字庫');
+    assert.equal(app.el('front-word').textContent, 'subsidy');
+
+    // 已在複習畫面時儲存錯誤權杖，失敗後應回到原本的 review-view（不可停在 loading-view）
+    await app.el('settings-open-btn').click();
+    app.el('settings-token-input').value = 'wrong-token-401';
+    await app.el('settings-save-token-btn').click();
+    await app.flush(6);
+    assert.equal(app.el('loading-view').classList.contains('hidden'), true);
+    assert.equal(app.el('review-view').classList.contains('hidden'), false);
+    assert.equal(app.localStorage.getItem('vocab_app_v1_token'), 'test-token-t006-valid');
   } finally {
     app.cleanup();
   }

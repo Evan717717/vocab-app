@@ -1,9 +1,9 @@
 /**
  * 錄音發音模組（T-006 / D-004）
  * - 從私人 vocab-data 以 Contents API（Accept: application/vnd.github.raw+json）讀取預錄美式女聲（af_heart）
- * - 使用 IndexedDB（退回 CacheStorage／記憶體）本機保存，上限 50 MB（LRU 淘汰），絕不寫入 localStorage
+ * - 使用 IndexedDB（逾時或受阻時這次開啟期間自動改用記憶體保存）本機保存，上限 50 MB（LRU 淘汰），絕不寫入 localStorage
  * - 404 結果記到隔天，之後重新查詢以播到每日補錄的檔案
- * - 整個 App 共用單一 Audio 播放器；缺錄音、離線、權杖失效、限流、下載未完成或播放被拒時立即退回 Web Speech API
+ * - 整個 App 共用單一 Audio 播放器；點擊當下只看記憶體，有就同步播錄音，沒有就於同一個點擊事件內同步退回 Web Speech API
  */
 
 import { DATA_OWNER, DATA_REPO } from './github.js';
@@ -16,11 +16,13 @@ export const MAX_AUDIO_CACHE_BYTES = 50 * 1024 * 1024; // 50 MB
 export const MAX_CONCURRENT_AUDIO_FETCHES = 2;
 export const PREFETCH_CARD_COUNT = 4; // 目前 1 張 + 接下來 3 張
 export const DEFAULT_AUDIO_FETCH_TIMEOUT_MS = 15000;
+export const DEFAULT_IDB_TIMEOUT_MS = 2000;
+export const DEFAULT_PLAY_START_TIMEOUT_MS = 3000;
+export const DEFAULT_ERROR_COOLDOWN_MS = 60 * 1000;
 export const AUDIO_IDB_NAME = 'vocab_app_audio_v1';
 export const AUDIO_IDB_VERSION = 1;
 
 const MAX_MEMORY_BLOBS = 40;
-const RATE_LIMIT_COOLDOWN_MS = 60 * 1000;
 
 // ---------- 純 JS SHA-256（同步計算，確保點按時可於同一手勢內直接觸發播放） ----------
 
@@ -156,7 +158,7 @@ export function buildAudioApiUrl(hash) {
   return `https://api.github.com/repos/${DATA_OWNER}/${DATA_REPO}/contents/${buildAudioRepoPath(hash)}`;
 }
 
-// ---------- 本機保存層（IndexedDB 為主，絕不寫入 localStorage） ----------
+// ---------- 本機保存層（IndexedDB 為主，逾時或受阻改用記憶體保存，絕不寫入 localStorage） ----------
 
 function wrapAudioBlob(data) {
   if (typeof Blob === 'undefined') return null;
@@ -206,6 +208,9 @@ function createMemoryAudioStore({ maxBytes = MAX_AUDIO_CACHE_BYTES } = {}) {
       notFoundMap.delete(hash);
       evictIfNeeded(hash);
     },
+    async deleteAudio(hash) {
+      audioMap.delete(hash);
+    },
     async isNotFound(hash, todayStr) {
       const dateStr = notFoundMap.get(hash);
       if (!dateStr) return false;
@@ -231,49 +236,109 @@ function createMemoryAudioStore({ maxBytes = MAX_AUDIO_CACHE_BYTES } = {}) {
 export function createIndexedDBAudioStore({
   dbName = AUDIO_IDB_NAME,
   maxBytes = MAX_AUDIO_CACHE_BYTES,
+  timeoutMs = DEFAULT_IDB_TIMEOUT_MS,
   idbFactory = typeof indexedDB !== 'undefined' ? indexedDB : null,
 } = {}) {
+  const memoryFallback = createMemoryAudioStore({ maxBytes });
   if (!idbFactory || typeof idbFactory.open !== 'function') {
-    return createMemoryAudioStore({ maxBytes });
+    return memoryFallback;
   }
 
-  let dbPromise = null;
+  const effectiveTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? timeoutMs
+    : DEFAULT_IDB_TIMEOUT_MS;
 
-  function openDb() {
-    if (dbPromise) return dbPromise;
-    dbPromise = new Promise((resolve, reject) => {
-      try {
-        const req = idbFactory.open(dbName, AUDIO_IDB_VERSION);
-        req.onupgradeneeded = () => {
-          const db = req.result;
-          if (!db.objectStoreNames.contains('audio')) {
-            db.createObjectStore('audio', { keyPath: 'hash' });
-          }
-          if (!db.objectStoreNames.contains('meta')) {
-            db.createObjectStore('meta', { keyPath: 'hash' });
-          }
-          if (!db.objectStoreNames.contains('notFound')) {
-            db.createObjectStore('notFound', { keyPath: 'hash' });
-          }
-        };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => {
-          dbPromise = null;
-          reject(req.error || new Error('IndexedDB open failed'));
-        };
-      } catch (err) {
-        dbPromise = null;
+  let dbPromise = null;
+  let useMemoryFallback = false;
+
+  function switchToMemoryFallback() {
+    useMemoryFallback = true;
+    dbPromise = null;
+  }
+
+  function runWithTimeout(executor) {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        switchToMemoryFallback();
+        reject(new Error('IndexedDB timeout'));
+      }, effectiveTimeout);
+
+      const finishResolve = (val) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(val);
+      };
+      const finishReject = (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
         reject(err);
+      };
+
+      try {
+        executor(finishResolve, finishReject, () => settled);
+      } catch (err) {
+        finishReject(err);
       }
     });
+  }
+
+  function openDb() {
+    if (useMemoryFallback) {
+      return Promise.reject(new Error('IndexedDB fallback active'));
+    }
+    if (dbPromise) return dbPromise;
+
+    dbPromise = runWithTimeout((resolve, reject, isSettled) => {
+      const req = idbFactory.open(dbName, AUDIO_IDB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains('audio')) {
+          db.createObjectStore('audio', { keyPath: 'hash' });
+        }
+        if (!db.objectStoreNames.contains('meta')) {
+          db.createObjectStore('meta', { keyPath: 'hash' });
+        }
+        if (!db.objectStoreNames.contains('notFound')) {
+          db.createObjectStore('notFound', { keyPath: 'hash' });
+        }
+      };
+      req.onblocked = () => {
+        switchToMemoryFallback();
+        reject(new Error('IndexedDB blocked'));
+      };
+      req.onsuccess = () => {
+        if (isSettled() || useMemoryFallback) {
+          try {
+            req.result?.close?.();
+          } catch {
+            // ignore
+          }
+          return;
+        }
+        resolve(req.result);
+      };
+      req.onerror = () => {
+        switchToMemoryFallback();
+        reject(req.error || new Error('IndexedDB open failed'));
+      };
+    });
+
+    // 避免未處理的 rejection 警告
+    dbPromise.catch(() => {});
     return dbPromise;
   }
 
   return {
     async getAudio(hash, now = Date.now()) {
+      if (useMemoryFallback) return memoryFallback.getAudio(hash, now);
       try {
         const db = await openDb();
-        return await new Promise((resolve) => {
+        return await runWithTimeout((resolve, reject) => {
           const tx = db.transaction(['audio', 'meta'], 'readwrite');
           const audioStore = tx.objectStore('audio');
           const metaStore = tx.objectStore('meta');
@@ -289,18 +354,19 @@ export function createIndexedDBAudioStore({
           };
 
           tx.oncomplete = () => resolve(foundBuffer ? wrapAudioBlob(foundBuffer) : null);
-          tx.onerror = () => resolve(null);
-          tx.onabort = () => resolve(null);
+          tx.onerror = () => reject(tx.error || new Error('IDB getAudio error'));
+          tx.onabort = () => reject(new Error('IDB getAudio aborted'));
         });
       } catch {
-        return null;
+        return memoryFallback.getAudio(hash, now);
       }
     },
 
     async touchAudio(hash, now = Date.now()) {
+      if (useMemoryFallback) return memoryFallback.touchAudio(hash, now);
       try {
         const db = await openDb();
-        await new Promise((resolve) => {
+        await runWithTimeout((resolve, reject) => {
           const tx = db.transaction(['meta'], 'readwrite');
           const metaStore = tx.objectStore('meta');
           const req = metaStore.get(hash);
@@ -310,20 +376,21 @@ export function createIndexedDBAudioStore({
             }
           };
           tx.oncomplete = () => resolve();
-          tx.onerror = () => resolve();
-          tx.onabort = () => resolve();
+          tx.onerror = () => reject(tx.error || new Error('IDB touchAudio error'));
+          tx.onabort = () => reject(new Error('IDB touchAudio aborted'));
         });
       } catch {
-        // ignore
+        await memoryFallback.touchAudio(hash, now);
       }
     },
 
     async putAudio(hash, buffer, now = Date.now()) {
       const size = buffer ? buffer.byteLength : 0;
       if (!size || size > maxBytes) return;
+      if (useMemoryFallback) return memoryFallback.putAudio(hash, buffer, now);
       try {
         const db = await openDb();
-        await new Promise((resolve) => {
+        await runWithTimeout((resolve, reject) => {
           const tx = db.transaction(['audio', 'meta', 'notFound'], 'readwrite');
           const audioStore = tx.objectStore('audio');
           const metaStore = tx.objectStore('meta');
@@ -354,18 +421,36 @@ export function createIndexedDBAudioStore({
           };
 
           tx.oncomplete = () => resolve();
-          tx.onerror = () => resolve();
-          tx.onabort = () => resolve();
+          tx.onerror = () => reject(tx.error || new Error('IDB putAudio error'));
+          tx.onabort = () => reject(new Error('IDB putAudio aborted'));
         });
       } catch {
-        // 本機儲存空間不足或受限時靜默略過，絕不影響單字資料
+        await memoryFallback.putAudio(hash, buffer, now);
+      }
+    },
+
+    async deleteAudio(hash) {
+      if (useMemoryFallback) return memoryFallback.deleteAudio(hash);
+      try {
+        const db = await openDb();
+        await runWithTimeout((resolve, reject) => {
+          const tx = db.transaction(['audio', 'meta'], 'readwrite');
+          tx.objectStore('audio').delete(hash);
+          tx.objectStore('meta').delete(hash);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error || new Error('IDB deleteAudio error'));
+          tx.onabort = () => reject(new Error('IDB deleteAudio aborted'));
+        });
+      } catch {
+        await memoryFallback.deleteAudio(hash);
       }
     },
 
     async isNotFound(hash, todayStr) {
+      if (useMemoryFallback) return memoryFallback.isNotFound(hash, todayStr);
       try {
         const db = await openDb();
-        return await new Promise((resolve) => {
+        return await runWithTimeout((resolve, reject) => {
           const tx = db.transaction(['notFound'], 'readwrite');
           const store = tx.objectStore('notFound');
           let matched = false;
@@ -381,40 +466,43 @@ export function createIndexedDBAudioStore({
             }
           };
           tx.oncomplete = () => resolve(matched);
-          tx.onerror = () => resolve(false);
-          tx.onabort = () => resolve(false);
+          tx.onerror = () => reject(tx.error || new Error('IDB isNotFound error'));
+          tx.onabort = () => reject(new Error('IDB isNotFound aborted'));
         });
       } catch {
-        return false;
+        return memoryFallback.isNotFound(hash, todayStr);
       }
     },
 
     async markNotFound(hash, todayStr) {
+      if (useMemoryFallback) return memoryFallback.markNotFound(hash, todayStr);
       try {
         const db = await openDb();
-        await new Promise((resolve) => {
+        await runWithTimeout((resolve, reject) => {
           const tx = db.transaction(['notFound'], 'readwrite');
           tx.objectStore('notFound').put({ hash, date: todayStr });
           tx.oncomplete = () => resolve();
-          tx.onerror = () => resolve();
-          tx.onabort = () => resolve();
+          tx.onerror = () => reject(tx.error || new Error('IDB markNotFound error'));
+          tx.onabort = () => reject(new Error('IDB markNotFound aborted'));
         });
       } catch {
-        // ignore
+        await memoryFallback.markNotFound(hash, todayStr);
       }
     },
 
     async clearAll() {
+      await memoryFallback.clearAll();
+      if (useMemoryFallback) return;
       try {
         const db = await openDb();
-        await new Promise((resolve) => {
+        await runWithTimeout((resolve, reject) => {
           const tx = db.transaction(['audio', 'meta', 'notFound'], 'readwrite');
           tx.objectStore('audio').clear();
           tx.objectStore('meta').clear();
           tx.objectStore('notFound').clear();
           tx.oncomplete = () => resolve();
-          tx.onerror = () => resolve();
-          tx.onabort = () => resolve();
+          tx.onerror = () => reject(tx.error || new Error('IDB clearAll error'));
+          tx.onabort = () => reject(new Error('IDB clearAll aborted'));
         });
       } catch {
         // ignore
@@ -422,9 +510,10 @@ export function createIndexedDBAudioStore({
     },
 
     async getStats() {
+      if (useMemoryFallback) return memoryFallback.getStats();
       try {
         const db = await openDb();
-        return await new Promise((resolve) => {
+        return await runWithTimeout((resolve, reject) => {
           const tx = db.transaction(['meta'], 'readonly');
           let result = { count: 0, totalBytes: 0 };
           const req = tx.objectStore('meta').getAll();
@@ -437,13 +526,15 @@ export function createIndexedDBAudioStore({
             result = { count: allMeta.length, totalBytes };
           };
           tx.oncomplete = () => resolve(result);
-          tx.onerror = () => resolve({ count: 0, totalBytes: 0 });
-          tx.onabort = () => resolve({ count: 0, totalBytes: 0 });
+          tx.onerror = () => reject(tx.error || new Error('IDB getStats error'));
+          tx.onabort = () => reject(new Error('IDB getStats aborted'));
         });
       } catch {
-        return { count: 0, totalBytes: 0 };
+        return memoryFallback.getStats();
       }
     },
+
+    isUsingMemoryFallback: () => useMemoryFallback,
   };
 }
 
@@ -593,15 +684,19 @@ export function isAnyPronunciationSupported() {
 export function createAudioManager({
   store = null,
   maxBytes = MAX_AUDIO_CACHE_BYTES,
+  idbTimeoutMs = DEFAULT_IDB_TIMEOUT_MS,
   maxConcurrent = MAX_CONCURRENT_AUDIO_FETCHES,
   timeoutMs = DEFAULT_AUDIO_FETCH_TIMEOUT_MS,
+  playStartTimeoutMs = DEFAULT_PLAY_START_TIMEOUT_MS,
+  errorCooldownMs = DEFAULT_ERROR_COOLDOWN_MS,
   getToday = getTodayDateStr,
   nowFn = () => Date.now(),
   fetchImpl = null,
 } = {}) {
-  const audioStore = store || createIndexedDBAudioStore({ maxBytes });
+  const audioStore = store || createIndexedDBAudioStore({ maxBytes, timeoutMs: idbTimeoutMs });
   const memoryBlobs = new Map(); // hash -> Blob（按存取順序維護 LRU）
   const memoryNotFound = new Map(); // hash -> dateStr
+  const badFileRetriedToday = new Map(); // hash -> dateStr（同一筆壞檔當天最多重抓一次）
   const inFlight = new Map(); // hash -> { controller, promise }
   let pendingQueue = []; // [{ hash, token }]
   let activeFetchCount = 0;
@@ -609,10 +704,12 @@ export function createAudioManager({
   let sharedAudio = null;
   let activeObjectUrl = null;
   let activeOnEnd = null;
+  let playStartTimer = null;
   let playbackSeq = 0;
   let cacheEpoch = 0;
+  let prefetchEpoch = 0;
   let authFailedToken = null;
-  let rateLimitUntil = 0;
+  let networkBackoffUntil = 0;
 
   function setMemoryBlob(hash, blob) {
     if (!blob) return;
@@ -644,6 +741,13 @@ export function createAudioManager({
     return sharedAudio;
   }
 
+  function clearPlayStartTimer() {
+    if (playStartTimer !== null) {
+      clearTimeout(playStartTimer);
+      playStartTimer = null;
+    }
+  }
+
   function revokeActiveObjectUrl() {
     if (activeObjectUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
       try {
@@ -656,9 +760,11 @@ export function createAudioManager({
   }
 
   function resetSharedAudioElement() {
+    clearPlayStartTimer();
     if (sharedAudio) {
       sharedAudio.onended = null;
       sharedAudio.onerror = null;
+      sharedAudio.onpause = null;
       sharedAudio.onplay = null;
       try {
         sharedAudio.pause?.();
@@ -680,6 +786,7 @@ export function createAudioManager({
   }
 
   function finishActiveOnEnd() {
+    clearPlayStartTimer();
     const cb = activeOnEnd;
     activeOnEnd = null;
     if (typeof cb === 'function') {
@@ -698,6 +805,22 @@ export function createAudioManager({
     finishActiveOnEnd();
   }
 
+  /**
+   * 切換到範例模式、英式或無權杖時，立即清空等待中佇列並取消進行中下載。
+   */
+  function cancelPrefetch() {
+    prefetchEpoch += 1;
+    pendingQueue = [];
+    for (const entry of inFlight.values()) {
+      try {
+        entry.controller?.abort();
+      } catch {
+        // ignore
+      }
+    }
+    inFlight.clear();
+  }
+
   function isNotFoundInMemory(hash, todayStr) {
     const dateStr = memoryNotFound.get(hash);
     if (!dateStr) return false;
@@ -710,7 +833,7 @@ export function createAudioManager({
     if (!token) return false;
     if (isBrowserOffline()) return false;
     if (authFailedToken && authFailedToken === token) return false;
-    if (rateLimitUntil && nowFn() < rateLimitUntil) return false;
+    if (networkBackoffUntil && nowFn() < networkBackoffUntil) return false;
     return true;
   }
 
@@ -738,7 +861,8 @@ export function createAudioManager({
   }
 
   function startSingleFetch(hash, token) {
-    const epoch = cacheEpoch;
+    const cEpoch = cacheEpoch;
+    const pEpoch = prefetchEpoch;
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     activeFetchCount += 1;
 
@@ -747,14 +871,14 @@ export function createAudioManager({
         const todayStr = getToday();
         // 先查本機持久保存與 404 紀錄，避免重複向 GitHub 下載
         const cachedBlob = await audioStore.getAudio(hash, nowFn());
-        if (epoch !== cacheEpoch) return;
+        if (cEpoch !== cacheEpoch || pEpoch !== prefetchEpoch) return;
         if (cachedBlob) {
           setMemoryBlob(hash, cachedBlob);
           return;
         }
 
         const cachedNotFound = await audioStore.isNotFound(hash, todayStr);
-        if (epoch !== cacheEpoch) return;
+        if (cEpoch !== cacheEpoch || pEpoch !== prefetchEpoch) return;
         if (cachedNotFound) {
           memoryNotFound.set(hash, todayStr);
           return;
@@ -770,7 +894,7 @@ export function createAudioManager({
           fetchImpl: fetchImpl || globalThis.fetch,
         });
 
-        if (epoch !== cacheEpoch) return;
+        if (cEpoch !== cacheEpoch || pEpoch !== prefetchEpoch) return;
 
         if (result.ok && result.buffer && result.blob) {
           setMemoryBlob(hash, result.blob);
@@ -780,15 +904,27 @@ export function createAudioManager({
           await audioStore.markNotFound(hash, todayStr);
         } else if (result.reason === 'auth_error') {
           authFailedToken = token;
-        } else if (result.reason === 'rate_limit') {
-          rateLimitUntil = nowFn() + RATE_LIMIT_COOLDOWN_MS;
+          pendingQueue = [];
+        } else if (
+          result.reason === 'rate_limit'
+          || result.reason === 'http_error'
+          || result.reason === 'timeout'
+          || result.reason === 'network_error'
+        ) {
+          // 429、5xx、逾時或連線失敗後暫停一段時間再試，避免連續翻卡送出大量失敗請求
+          networkBackoffUntil = nowFn() + errorCooldownMs;
+          pendingQueue = [];
         }
       } catch {
         // 預先下載失敗一律靜默略過，播放時會自動退回內建語音
       } finally {
-        inFlight.delete(hash);
+        if (inFlight.get(hash)?.promise === taskPromise) {
+          inFlight.delete(hash);
+        }
         activeFetchCount = Math.max(0, activeFetchCount - 1);
-        pumpFetchQueue();
+        if (cEpoch === cacheEpoch && pEpoch === prefetchEpoch) {
+          pumpFetchQueue();
+        }
       }
     })();
 
@@ -801,7 +937,7 @@ export function createAudioManager({
    */
   function prefetchCards(cards, { token = '', mode = 'github', accent = 'en-US' } = {}) {
     if (mode !== 'github' || !token || accent !== 'en-US') {
-      pendingQueue = [];
+      cancelPrefetch();
       return;
     }
 
@@ -825,14 +961,15 @@ export function createAudioManager({
       return;
     }
 
-    const epoch = cacheEpoch;
+    const cEpoch = cacheEpoch;
+    const pEpoch = prefetchEpoch;
     const nextQueue = [];
     for (const hash of hashes) {
       if (memoryBlobs.has(hash)) continue;
       if (isBrowserOffline()) {
         // 離線時只從本機保存預熱進記憶體，絕不發起網路請求
         audioStore.getAudio(hash, nowFn()).then((blob) => {
-          if (epoch === cacheEpoch && blob) {
+          if (cEpoch === cacheEpoch && pEpoch === prefetchEpoch && blob) {
             setMemoryBlob(hash, blob);
           }
         }).catch(() => {});
@@ -849,9 +986,31 @@ export function createAudioManager({
     }
   }
 
+  function handleCorruptAudio(hash, token) {
+    const todayStr = getToday();
+    memoryBlobs.delete(hash);
+    audioStore.deleteAudio(hash).catch(() => {});
+
+    const alreadyRetriedToday = badFileRetriedToday.get(hash) === todayStr;
+    if (alreadyRetriedToday) {
+      // 同一筆壞檔當天已重抓過一次仍播不出來，記為當日不可用，隔天再試
+      memoryNotFound.set(hash, todayStr);
+      audioStore.markNotFound(hash, todayStr).catch(() => {});
+      return;
+    }
+
+    badFileRetriedToday.set(hash, todayStr);
+    if (canFetchFromNetwork(token) && !inFlight.has(hash)) {
+      pendingQueue.unshift({ hash, token });
+      pumpFetchQueue();
+    }
+  }
+
   /**
-   * 播放指定文字：已下載好時以共用播放器播錄音，否則立即退回 Web Speech API。
-   * 絕不顯示錯誤訊息、絕不兩個聲音同時出現。
+   * 播放指定文字：
+   * - 點擊當下只看記憶體：有錄音就同步播放；沒有就於同一個點擊事件內同步退回 Web Speech API，
+   *   並於背景把本機錄音讀進記憶體或下載供下次使用（絕不自動播出）。
+   * - 絕不顯示錯誤訊息、絕不兩個聲音同時出現。
    */
   function speak(text, {
     lang = 'en-US',
@@ -898,7 +1057,7 @@ export function createAudioManager({
       return ok;
     };
 
-    const playBlobNow = (blob) => {
+    const playBlobNow = (blob, hash) => {
       if (seq !== playbackSeq) return false;
       const audio = getOrCreateSharedAudio();
       if (!audio || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
@@ -933,41 +1092,82 @@ export function createAudioManager({
         }
       }
 
+      let playSettled = false;
+
       audio.onended = () => {
+        playSettled = true;
+        if (seq === playbackSeq) {
+          finishActiveOnEnd();
+        }
+      };
+      audio.onpause = () => {
         if (seq === playbackSeq) {
           finishActiveOnEnd();
         }
       };
       audio.onerror = () => {
+        playSettled = true;
         if (seq === playbackSeq) {
+          handleCorruptAudio(hash, token);
           triggerSpeechFallback();
         }
       };
+
+      const effectivePlayTimeout = Number.isFinite(playStartTimeoutMs) && playStartTimeoutMs > 0
+        ? playStartTimeoutMs
+        : DEFAULT_PLAY_START_TIMEOUT_MS;
+
+      playStartTimer = setTimeout(() => {
+        if (seq !== playbackSeq || playSettled) return;
+        playSettled = true;
+        resetSharedAudioElement();
+        triggerSpeechFallback();
+      }, effectivePlayTimeout);
 
       try {
         const playResult = audio.play();
         if (playResult && typeof playResult.then === 'function') {
           playResult.then(() => {
-            if (seq !== playbackSeq) {
+            if (seq !== playbackSeq || playSettled) {
+              // 逾時已退回或已換卡／停止，晚到的錄音絕不可再出聲
               try {
                 audio.pause?.();
+                audio.src = '';
               } catch {
                 // ignore
               }
+              return;
             }
-          }).catch(() => {
-            if (seq === playbackSeq) {
-              triggerSpeechFallback();
+            playSettled = true;
+            clearPlayStartTimer();
+          }).catch((err) => {
+            if (seq !== playbackSeq || playSettled) return;
+            playSettled = true;
+            clearPlayStartTimer();
+            const errName = err && typeof err.name === 'string' ? err.name : '';
+            // 使用者手勢限制（NotAllowedError）或主動中止（AbortError）不可刪檔；解碼／格式錯誤才刪壞檔
+            if (errName !== 'NotAllowedError' && errName !== 'AbortError') {
+              handleCorruptAudio(hash, token);
             }
+            triggerSpeechFallback();
           });
+        } else {
+          playSettled = true;
+          clearPlayStartTimer();
         }
         return true;
-      } catch {
+      } catch (err) {
+        playSettled = true;
+        clearPlayStartTimer();
+        const errName = err && typeof err.name === 'string' ? err.name : '';
+        if (errName !== 'NotAllowedError' && errName !== 'AbortError') {
+          handleCorruptAudio(hash, token);
+        }
         return triggerSpeechFallback();
       }
     };
 
-    // 範例模式、無權杖、英式英文、或不支援 Audio 時一律用內建語音
+    // 範例模式、無權杖、英式英文、或不支援 Audio 時一律同步用內建語音
     const canUseRecorded = mode === 'github'
       && Boolean(token)
       && lang === 'en-US'
@@ -982,36 +1182,32 @@ export function createAudioManager({
       return triggerSpeechFallback();
     }
 
-    // 1. 已在記憶體快取中：同步於同一點擊事件直接觸發播放（符合 iOS Safari 手勢限制）
+    // 1. 點擊當下只看記憶體：已就緒就同步於同一點擊事件直接觸發播放（符合 iOS Safari 手勢限制）
     const memBlob = getMemoryBlob(hash);
     if (memBlob) {
       audioStore.touchAudio(hash, nowFn()).catch(() => {});
-      return playBlobNow(memBlob);
+      return playBlobNow(memBlob, hash);
     }
 
-    // 2. 尚未進記憶體：先快速查本機持久保存（離線也可用）；本機也沒有才立刻退回內建語音
-    const epoch = cacheEpoch;
+    // 2. 記憶體尚無錄音：於同一個點擊事件內同步退回內建語音
+    const spokeFallback = triggerSpeechFallback();
+
+    // 3. 背景把本機保存讀進記憶體，或排入背景下載供下次點擊使用（絕不自動播出）
+    const cEpoch = cacheEpoch;
+    const pEpoch = prefetchEpoch;
     audioStore.getAudio(hash, nowFn()).then((storedBlob) => {
-      if (seq !== playbackSeq || epoch !== cacheEpoch) return;
+      if (cEpoch !== cacheEpoch || pEpoch !== prefetchEpoch) return;
       if (storedBlob) {
         setMemoryBlob(hash, storedBlob);
-        playBlobNow(storedBlob);
         return;
       }
-      // 尚未下載好（或 404 / 離線 / 權杖失效 / 限流）：立刻改用內建語音
-      triggerSpeechFallback();
-      // 若線上且未在下載佇列，順手排入背景下載供下次點擊使用（晚到的下載絕不會自動播放）
       if (canFetchFromNetwork(token) && !inFlight.has(hash) && !isNotFoundInMemory(hash, getToday())) {
         pendingQueue.unshift({ hash, token });
         pumpFetchQueue();
       }
-    }).catch(() => {
-      if (seq === playbackSeq) {
-        triggerSpeechFallback();
-      }
-    });
+    }).catch(() => {});
 
-    return true;
+    return spokeFallback;
   }
 
   /**
@@ -1019,25 +1215,19 @@ export function createAudioManager({
    */
   async function clearCache() {
     cacheEpoch += 1;
+    cancelPrefetch();
     stop();
-    pendingQueue = [];
-    for (const entry of inFlight.values()) {
-      try {
-        entry.controller?.abort();
-      } catch {
-        // ignore
-      }
-    }
-    inFlight.clear();
     memoryBlobs.clear();
     memoryNotFound.clear();
+    badFileRetriedToday.clear();
     authFailedToken = null;
-    rateLimitUntil = 0;
+    networkBackoffUntil = 0;
     await audioStore.clearAll();
   }
 
   return {
     prefetchCards,
+    cancelPrefetch,
     speak,
     stop,
     clearCache,

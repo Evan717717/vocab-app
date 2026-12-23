@@ -5,13 +5,13 @@
 - 專案根目錄：GitHub `Evan717717/vocab-app`（公開）
 - 資料 repo：`Evan717717/vocab-data`（Private）
 - 正式規格：docs/SPEC.md
-- 目前階段：T-006 實作完成（`task/T-006`，待 PM 審查 PR 與合併）
-- 更新時間：2026-12-23T11:10+08:00
+- 目前階段：T-006 第一輪審查修正完成（`task/T-006`，PR #12 待 PM 複審與合併）
+- 更新時間：2026-12-23T11:30+08:00
 - 協調方式：改由 Claude Projects 的協調者（coordinator）帶多個討論串（threads）；開場簡報見 .ai/handoffs/H-003.md
 
 ## 寫入持有人
 
-- 狀態：T-006 已由 Antigravity 完成並交回 PM（Claude）審查 PR
+- 狀態：T-006 審查修正已由 Antigravity 完成並交回 PM（Claude）複審 PR #12
 - 最後寫入：Antigravity（分支 `task/T-006`）
 
 ## 當前焦點
