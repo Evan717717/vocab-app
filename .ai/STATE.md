@@ -5,21 +5,21 @@
 - 專案根目錄：GitHub `Evan717717/vocab-app`（公開）
 - 資料 repo：`Evan717717/vocab-data`（Private）
 - 正式規格：docs/SPEC.md
-- 目前階段：T-005 已合併上線（main `9a29108`），T-006 待 Antigravity 實作
-- 更新時間：2026-12-23T10:46+08:00
+- 目前階段：T-006 已合併上線（main `c27fdc1`），T-007 待 Antigravity 實作
+- 更新時間：2026-12-23T12:50+08:00
 - 協調方式：改由 Claude Projects 的協調者（coordinator）帶多個討論串（threads）；開場簡報見 .ai/handoffs/H-003.md
 
 ## 寫入持有人
 
-- 狀態：T-006 交給 Antigravity（分支 `task/T-006`）
-- 最後寫入：PM（Claude），合併 T-005、整理 T-006
+- 狀態：T-007 交給 Antigravity（分支 `task/T-007`）
+- 最後寫入：PM（Claude），合併 T-006、整理 T-007
 
 ## 當前焦點
 
-- 目前任務：.ai/tasks/T-006.md（READY）
-- 最新交接：.ai/handoffs/H-010.md（T-005）；T-006 完成時新增 H-011.md
-- 待使用者：實機驗收 T-001 AC-04、T-002 AC-09、T-003 AC-20 與 AC-21、T-004 AC-10、T-005 AC-14；確認 33 組重複（vocab-data/IMPORT-REPORT.md）
-- 下一個具體動作：Antigravity 從 `origin/claude/project-thread-bbk9v2` 開 `task/T-006` 並實作
+- 目前任務：.ai/tasks/T-007.md（READY）
+- 最新交接：.ai/handoffs/H-011.md（T-006）；T-007 完成時新增 H-012.md
+- 待使用者：實機驗收 T-001 AC-04、T-002 AC-09、T-003 AC-20 與 AC-21、T-004 AC-10、T-005 AC-14、T-006 AC-12；確認 33 組重複（vocab-data/IMPORT-REPORT.md）
+- 下一個具體動作：Antigravity 從 `origin/claude/project-thread-bbk9v2` 開 `task/T-007` 並實作
 
 ## 任務索引
 
@@ -30,6 +30,6 @@
 | T-003 | 新增單字，並在複習卡片上編輯 | 已合併上線，AC-20、AC-21 待實機驗收 | PR #6 | .ai/tasks/T-003.md |
 | T-004 | 自動填入單字欄位（不用 AI） | 已合併上線，AC-10 待實機驗收 | PR #8 | .ai/tasks/T-004.md |
 | T-005 | 離開範例模式、例句點一下看翻譯 | 已合併上線，AC-14 待實機驗收 | PR #10 | .ai/tasks/T-005.md |
-| T-006 | 改用自然的錄音發音 | READY | Antigravity | .ai/tasks/T-006.md |
-| T-007 | 畫面改成「盆栽」樣式 | DRAFT | — | .ai/tasks/T-007.md |
-| T-008 | 搜尋，並編輯今天沒出現的單字 | 未開始 | — | 未建立 |
+| T-006 | 改用自然的錄音發音 | 已合併上線，AC-12 待實機驗收 | PR #12 | .ai/tasks/T-006.md |
+| T-007 | 畫面改成「盆栽」樣式 | READY | Antigravity | .ai/tasks/T-007.md |
+| T-008 | 搜尋、編輯今天沒出現的單字，並修正 T-006 留下的小問題 | DRAFT | — | .ai/tasks/T-008.md |

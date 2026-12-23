@@ -386,7 +386,7 @@
 
         <!-- 發音設定 -->
         <section class="settings-group">
-          <h3 class="settings-heading">發音（Web Speech API）</h3>
+          <h3 class="settings-heading">發音</h3>
           <div class="setting-row">
             <label for="setting-accent">口音</label>
             <select id="setting-accent" class="select-input">
@@ -394,6 +394,9 @@
               <option value="en-GB">英式英文</option>
             </select>
           </div>
+          <p id="setting-accent-note" class="setting-hint">
+            美式會優先播放自然女聲錄音（缺錄音時自動退回內建語音）；英式使用裝置內建語音。
+          </p>
           <div class="setting-row">
             <label for="setting-rate">語速</label>
             <select id="setting-rate" class="select-input">
