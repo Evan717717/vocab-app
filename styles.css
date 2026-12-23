@@ -1044,6 +1044,13 @@ textarea {
   padding: 4px 0;
 }
 
+.setting-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
 .select-input {
   height: 38px;
   padding: 0 10px;
