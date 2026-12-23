@@ -210,6 +210,15 @@ export function extractEditableSnapshot(word) {
 }
 
 /**
+ * 統一換行符為 \n，避免瀏覽器 textarea 自動轉換 \r\n 導致未修改卻誤判有變動。
+ * @param {string} raw
+ * @returns {string}
+ */
+function normalizeLineEndings(raw) {
+  return String(raw ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+}
+
+/**
  * 檢查表單內容相較於開啟編輯時的快照是否有任何修改。
  * @param {object} originalSnapshot
  * @param {object} formValues
@@ -221,7 +230,7 @@ export function hasEditableChanges(originalSnapshot, formValues) {
   if (origWord !== nextWord) return true;
   if (!arePosEqual(originalSnapshot?.pos, formValues?.pos)) return true;
   for (const field of ['meaning', 'example', 'similar', 'note', 'detail']) {
-    if (String(originalSnapshot?.[field] ?? '') !== String(formValues?.[field] ?? '')) {
+    if (normalizeLineEndings(originalSnapshot?.[field]) !== normalizeLineEndings(formValues?.[field])) {
       return true;
     }
   }
@@ -260,8 +269,8 @@ export function applyWordEdit(latestWord, originalSnapshot, formValues, updatedA
   }
 
   for (const field of ['meaning', 'example', 'similar', 'note', 'detail']) {
-    const origVal = String(originalSnapshot?.[field] ?? '');
-    const nextVal = String(formValues?.[field] ?? '');
+    const origVal = normalizeLineEndings(originalSnapshot?.[field]);
+    const nextVal = normalizeLineEndings(formValues?.[field]);
     if (nextVal !== origVal) {
       patch[field] = nextVal;
       changed = true;
