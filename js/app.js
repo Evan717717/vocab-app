@@ -187,11 +187,42 @@ const state = {
   todayStr: getTodayDateStr(),
   lastNonLoadingView: 'setup-view',
   tokenEpoch: 0,
-  activeGithubLoadCount: 0,
+  activeModeLoad: null,
 };
 
 let modeLoadSeq = 0;
+let activeTokenSaveSeq = 0;
 const audioManager = createAudioManager();
+
+function hasValidActiveModeLoad() {
+  return Boolean(
+    state.activeModeLoad
+    && state.activeModeLoad.reqId === modeLoadSeq
+    && state.activeModeLoad.tokenEpoch === state.tokenEpoch,
+  );
+}
+
+function restoreCurrentModeView() {
+  if (getCurrentMode() === 'demo') {
+    const view = state.lastNonLoadingView && state.lastNonLoadingView !== 'setup-view' && state.lastNonLoadingView !== 'loading-view'
+      ? state.lastNonLoadingView
+      : (state.dueQueue.length > 0 ? 'review-view' : 'done-view');
+    showView(view);
+    return;
+  }
+  if (!getToken()) {
+    showView('setup-view');
+    return;
+  }
+  if (state.words.length > 0) {
+    const view = state.lastNonLoadingView && state.lastNonLoadingView !== 'setup-view' && state.lastNonLoadingView !== 'loading-view'
+      ? state.lastNonLoadingView
+      : (state.dueQueue.length > 0 ? 'review-view' : 'done-view');
+    showView(view);
+    return;
+  }
+  showView('setup-view');
+}
 
 function stopAllAudio() {
   audioManager.stop();
@@ -1134,11 +1165,9 @@ async function syncNow({ silent = false, queueIfBusy = false } = {}) {
   }
 }
 
-async function loadFromGitHub(
-  token,
-  { isInitialSetup = false, commitTokenOnSuccess = false, preserveExistingLoadOnError = false } = {},
-) {
-  const reqId = preserveExistingLoadOnError ? null : ++modeLoadSeq;
+async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSuccess = false } = {}) {
+  const reqId = ++modeLoadSeq;
+  activeTokenSaveSeq += 1; // 新的模式讀取使先前進行中的儲存權杖作廢
   const loadTokenEpoch = state.tokenEpoch;
 
   // 啟動或返回時若有待同步資料且已有本機快取：先顯示本機快取讓使用者立即複習，
@@ -1148,6 +1177,7 @@ async function loadFromGitHub(
     const hasPending = Object.keys(pendingSnapshot).length > 0;
     const cached = loadCachedWords('github');
     if (hasPending && cached && cached.length > 0) {
+      state.activeModeLoad = null;
       state.pending = pendingSnapshot;
       state.undoGuards = loadUndoGuards();
       state.meta.mode = 'github';
@@ -1162,15 +1192,12 @@ async function loadFromGitHub(
     }
   }
 
-  if (!preserveExistingLoadOnError) {
-    state.activeGithubLoadCount += 1;
-  }
+  const loadObj = { reqId, tokenEpoch: loadTokenEpoch };
+  state.activeModeLoad = loadObj;
 
-  if (!preserveExistingLoadOnError || getActiveViewId() !== 'loading-view') {
-    showView('loading-view');
-    el['loading-text'].textContent = '正在從 GitHub 讀取單字庫…';
-    updateSyncIndicator('syncing', '讀取中…');
-  }
+  showView('loading-view');
+  el['loading-text'].textContent = '正在從 GitHub 讀取單字庫…';
+  updateSyncIndicator('syncing', '讀取中…');
 
   let acquiredSyncLock = false;
   try {
@@ -1212,14 +1239,9 @@ async function loadFromGitHub(
       acquiredSyncLock = false;
     }
 
-    // 若等待回應期間已有更新的模式切換或清除權杖，絕不可覆蓋畫面或顯示真實單字
-    if (loadTokenEpoch !== state.tokenEpoch || (!preserveExistingLoadOnError && reqId !== modeLoadSeq)) {
+    // 若等待回應期間已有更新的模式切換、儲存權杖成功或清除權杖，絕不可覆蓋畫面或顯示真實單字
+    if (reqId !== modeLoadSeq || loadTokenEpoch !== state.tokenEpoch) {
       return false;
-    }
-
-    if (preserveExistingLoadOnError) {
-      // 新權杖驗證成功後才接管並使先前讀取失效
-      modeLoadSeq += 1;
     }
 
     saveCachedWords(words, 'github');
@@ -1250,7 +1272,7 @@ async function loadFromGitHub(
       state.isSyncing = false;
       acquiredSyncLock = false;
     }
-    if (loadTokenEpoch !== state.tokenEpoch || (!preserveExistingLoadOnError && reqId !== modeLoadSeq)) {
+    if (reqId !== modeLoadSeq || loadTokenEpoch !== state.tokenEpoch) {
       return false;
     }
     const cached = loadCachedWords('github');
@@ -1266,19 +1288,128 @@ async function loadFromGitHub(
       showToast(`無法連線 GitHub，已載入本機快取（${err.message}）`, 4200);
       return true;
     }
-    if (!preserveExistingLoadOnError || state.activeGithubLoadCount === 0) {
-      updateSyncIndicator('error', '連線失敗');
-    }
+    updateSyncIndicator('error', '連線失敗');
     throw err;
   } finally {
-    if (!preserveExistingLoadOnError) {
-      state.activeGithubLoadCount = Math.max(0, state.activeGithubLoadCount - 1);
+    if (state.activeModeLoad === loadObj) {
+      state.activeModeLoad = null;
     }
+  }
+}
+
+/**
+ * 設定頁儲存權杖：獨立序號管理。
+ * - 後來的儲存權杖、切換範例、返回單字庫或清除權杖，都會立即讓它作廢（不存權杖、不換畫面、不跳提示）。
+ * - 驗證失敗時：若原本的讀取仍有效就讓它繼續；否則回到使用者目前所在模式的畫面。
+ */
+async function saveTokenFromSettings(token) {
+  const saveSeq = ++activeTokenSaveSeq;
+  const saveTokenEpoch = state.tokenEpoch;
+  const saveModeSeq = modeLoadSeq;
+
+  const isSaveStillValid = () => (
+    saveSeq === activeTokenSaveSeq
+    && saveTokenEpoch === state.tokenEpoch
+    && modeLoadSeq === saveModeSeq
+  );
+
+  if (getActiveViewId() !== 'loading-view') {
+    showView('loading-view');
+    el['loading-text'].textContent = '正在從 GitHub 讀取單字庫…';
+    updateSyncIndicator('syncing', '讀取中…');
+  }
+
+  let acquiredSyncLock = false;
+  try {
+    const pendingSnapshot = { ...loadPendingChanges('github') };
+    const undoGuardsSnapshot = { ...loadUndoGuards() };
+    const hasPending = Object.keys(pendingSnapshot).length > 0;
+    let words;
+    let conflictedUndoWords = [];
+
+    if (hasPending && !state.isSyncing) {
+      state.isSyncing = true;
+      acquiredSyncLock = true;
+      const result = await syncPendingToGitHub(token, pendingSnapshot, { undoGuards: undoGuardsSnapshot });
+      const latestGithubPending = loadPendingChanges('github');
+      const latestGithubUndoGuards = loadUndoGuards();
+      const resolvedIds = [...(result.syncedIds || []), ...(result.skippedUndoIds || [])];
+      for (const id of resolvedIds) {
+        if (
+          latestGithubPending[id]
+          && pendingSnapshot[id]
+          && latestGithubPending[id].updatedAt === pendingSnapshot[id].updatedAt
+        ) {
+          delete latestGithubPending[id];
+          delete latestGithubUndoGuards[id];
+        }
+      }
+      savePendingChanges(latestGithubPending, 'github');
+      saveUndoGuards(latestGithubUndoGuards);
+      words = mergeWords(result.words, latestGithubPending);
+      conflictedUndoWords = result.conflictedUndoWords || [];
+    } else {
+      const result = await fetchWordsFromGitHub(token);
+      words = mergeWords(result.words, loadPendingChanges('github'));
+    }
+
+    if (acquiredSyncLock) {
+      state.isSyncing = false;
+      acquiredSyncLock = false;
+    }
+
+    // 已作廢：不可存權杖、不可換畫面、不可跳提示
+    if (!isSaveStillValid()) {
+      return false;
+    }
+
+    // 驗證成功：接管並使較早的讀取作廢
+    modeLoadSeq += 1;
+    state.activeModeLoad = null;
+
+    saveToken(token);
+    saveCachedWords(words, 'github');
+    state.meta.lastSyncAt = new Date().toISOString();
+    state.meta.mode = 'github';
+    saveMeta(state.meta);
+
+    state.pending = loadPendingChanges('github');
+    state.undoGuards = loadUndoGuards();
+    state.words = words;
+
+    updateSyncIndicator();
+    rebuildQueueFromWords();
+
+    if (conflictedUndoWords.length > 0) {
+      const names = conflictedUndoWords.map((c) => `「${c.word}」`).join('、');
+      showToast(`${names}已被其他裝置更新，未覆蓋遠端資料`, 4200);
+    } else {
+      showToast(`連線成功，已載入 ${words.length} 筆單字`);
+    }
+    return true;
+  } catch (err) {
+    if (acquiredSyncLock) {
+      state.isSyncing = false;
+      acquiredSyncLock = false;
+    }
+    // 已作廢：不可換畫面、不可跳提示
+    if (!isSaveStillValid()) {
+      return false;
+    }
+    // 原本的讀取若仍有效（未作廢）就讓它繼續；否則回到使用者目前所在模式的畫面
+    if (!hasValidActiveModeLoad()) {
+      restoreCurrentModeView();
+      updateSyncIndicator();
+    }
+    showToast(err.message || '連線失敗，已保留原權杖', 4000);
+    return false;
   }
 }
 
 async function loadDemoSamples() {
   const reqId = ++modeLoadSeq;
+  activeTokenSaveSeq += 1; // 切到範例模式使先前進行中的儲存權杖作廢
+  state.activeModeLoad = null;
   audioManager.cancelPrefetch();
   stopAllAudio();
   showView('loading-view');
@@ -1348,6 +1479,9 @@ async function exitDemoMode() {
 
     const token = getToken();
     if (!token) {
+      modeLoadSeq += 1;
+      activeTokenSaveSeq += 1;
+      state.activeModeLoad = null;
       clearEditStateOnExit();
       state.meta.mode = 'github';
       saveMeta(state.meta);
@@ -1365,6 +1499,9 @@ async function exitDemoMode() {
     if (isBrowserOffline()) {
       const cached = loadCachedWords('github');
       if (cached && cached.length > 0) {
+        modeLoadSeq += 1;
+        activeTokenSaveSeq += 1;
+        state.activeModeLoad = null;
         clearEditStateOnExit();
         state.pending = loadPendingChanges('github');
         state.undoGuards = loadUndoGuards();
@@ -2594,32 +2731,8 @@ function bindEvents() {
       showToast('請先輸入 GitHub 權杖');
       return;
     }
-    const activeView = getActiveViewId();
-    const previousView = activeView !== 'loading-view'
-      ? activeView
-      : (state.lastNonLoadingView || 'setup-view');
-    const saveTokenEpoch = state.tokenEpoch;
     closeSettings();
-    try {
-      await loadFromGitHub(token, {
-        isInitialSetup: true,
-        commitTokenOnSuccess: true,
-        preserveExistingLoadOnError: true,
-      });
-    } catch (err) {
-      if (saveTokenEpoch !== state.tokenEpoch) {
-        return;
-      }
-      // 若原先已有有效的讀取仍在進行中，保留它繼續完成並自動進入自己的單字庫；否則回到最近非讀取畫面
-      if (state.activeGithubLoadCount === 0) {
-        const fallbackView = state.lastNonLoadingView && state.lastNonLoadingView !== 'loading-view'
-          ? state.lastNonLoadingView
-          : previousView;
-        showView(fallbackView);
-        updateSyncIndicator();
-      }
-      showToast(err.message || '連線失敗，已保留原權杖', 4000);
-    }
+    await saveTokenFromSettings(token);
   });
 
   el['settings-sync-now-btn'].addEventListener('click', async () => {
@@ -2660,7 +2773,9 @@ function bindEvents() {
 
   el['settings-clear-token-btn'].addEventListener('click', () => {
     modeLoadSeq += 1;
+    activeTokenSaveSeq += 1;
     state.tokenEpoch += 1;
+    state.activeModeLoad = null;
     state.syncQueued = false;
     clearToken();
     stopAllAudio();
@@ -2781,6 +2896,7 @@ function bindEvents() {
   });
 
   window.addEventListener('online', () => {
+    audioManager.handleOnline();
     if (getCurrentMode() === 'github' && getToken() && getPendingCount() > 0) {
       syncNow({ silent: true, queueIfBusy: true });
     }

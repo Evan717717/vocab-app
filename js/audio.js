@@ -1,8 +1,9 @@
 /**
  * 錄音發音模組（T-006 / D-004）
  * - 從私人 vocab-data 以 Contents API（Accept: application/vnd.github.raw+json）讀取預錄美式女聲（af_heart）
- * - 使用 IndexedDB（逾時或受阻時這次開啟期間自動改用記憶體保存）本機保存，上限 50 MB（LRU 淘汰），絕不寫入 localStorage
- * - 404 結果記到隔天，之後重新查詢以播到每日補錄的檔案
+ * - 使用 IndexedDB（逾時或受阻時這次開啟期間自動改用記憶體保存）本機保存，上限 50 MB（LRU 淘汰），錄音絕不寫入 localStorage
+ * - 清除權杖若遇 IndexedDB 無法清除，只在 localStorage 記「待清除」布林標記，下次啟動讀取任何錄音前先補清
+ * - 本機預熱與網路下載完全分開：本機預熱不受暫停、離線、權杖失效或 2 個並發下載名額限制
  * - 整個 App 共用單一 Audio 播放器；點擊當下只看記憶體，有就同步播錄音，沒有就於同一個點擊事件內同步退回 Web Speech API
  */
 
@@ -21,6 +22,7 @@ export const DEFAULT_PLAY_START_TIMEOUT_MS = 3000;
 export const DEFAULT_ERROR_COOLDOWN_MS = 60 * 1000;
 export const AUDIO_IDB_NAME = 'vocab_app_audio_v1';
 export const AUDIO_IDB_VERSION = 1;
+export const AUDIO_PENDING_CLEAR_KEY = 'vocab_app_v1_audio_pending_clear';
 
 const MAX_MEMORY_BLOBS = 40;
 
@@ -158,7 +160,30 @@ export function buildAudioApiUrl(hash) {
   return `https://api.github.com/repos/${DATA_OWNER}/${DATA_REPO}/contents/${buildAudioRepoPath(hash)}`;
 }
 
-// ---------- 本機保存層（IndexedDB 為主，逾時或受阻改用記憶體保存，絕不寫入 localStorage） ----------
+// ---------- 待清除標記（只存「是／否」，不存單字、錄音或權杖） ----------
+
+function hasPendingAudioClear() {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(AUDIO_PENDING_CLEAR_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function setPendingAudioClear(pending) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (pending) {
+      localStorage.setItem(AUDIO_PENDING_CLEAR_KEY, '1');
+    } else {
+      localStorage.removeItem(AUDIO_PENDING_CLEAR_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+// ---------- 本機保存層（IndexedDB 為主，逾時或受阻改用記憶體保存，錄音絕不寫入 localStorage） ----------
 
 function wrapAudioBlob(data) {
   if (typeof Blob === 'undefined') return null;
@@ -256,13 +281,13 @@ export function createIndexedDBAudioStore({
     dbPromise = null;
   }
 
-  function runWithTimeout(executor) {
+  function runWithTimeout(executor, { switchOnFail = true } = {}) {
     return new Promise((resolve, reject) => {
       let settled = false;
       const timer = setTimeout(() => {
         if (settled) return;
         settled = true;
-        switchToMemoryFallback();
+        if (switchOnFail) switchToMemoryFallback();
         reject(new Error('IndexedDB timeout'));
       }, effectiveTimeout);
 
@@ -287,13 +312,8 @@ export function createIndexedDBAudioStore({
     });
   }
 
-  function openDb() {
-    if (useMemoryFallback) {
-      return Promise.reject(new Error('IndexedDB fallback active'));
-    }
-    if (dbPromise) return dbPromise;
-
-    dbPromise = runWithTimeout((resolve, reject, isSettled) => {
+  function openRawDb({ switchOnFail = true } = {}) {
+    return runWithTimeout((resolve, reject, isSettled) => {
       const req = idbFactory.open(dbName, AUDIO_IDB_VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
@@ -308,11 +328,11 @@ export function createIndexedDBAudioStore({
         }
       };
       req.onblocked = () => {
-        switchToMemoryFallback();
+        if (switchOnFail) switchToMemoryFallback();
         reject(new Error('IndexedDB blocked'));
       };
       req.onsuccess = () => {
-        if (isSettled() || useMemoryFallback) {
+        if (isSettled() || (switchOnFail && useMemoryFallback)) {
           try {
             req.result?.close?.();
           } catch {
@@ -323,12 +343,41 @@ export function createIndexedDBAudioStore({
         resolve(req.result);
       };
       req.onerror = () => {
-        switchToMemoryFallback();
+        if (switchOnFail) switchToMemoryFallback();
         reject(req.error || new Error('IndexedDB open failed'));
       };
-    });
+    }, { switchOnFail });
+  }
 
-    // 避免未處理的 rejection 警告
+  function clearStoresOnDb(db, { switchOnFail = true } = {}) {
+    return runWithTimeout((resolve, reject) => {
+      const tx = db.transaction(['audio', 'meta', 'notFound'], 'readwrite');
+      tx.objectStore('audio').clear();
+      tx.objectStore('meta').clear();
+      tx.objectStore('notFound').clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('IDB clearAll error'));
+      tx.onabort = () => reject(new Error('IDB clearAll aborted'));
+    }, { switchOnFail });
+  }
+
+  function openDb() {
+    if (useMemoryFallback) {
+      return Promise.reject(new Error('IndexedDB fallback active'));
+    }
+    if (dbPromise) return dbPromise;
+
+    dbPromise = (async () => {
+      const db = await openRawDb({ switchOnFail: true });
+      // 若先前清除權杖時 IndexedDB 無法清除而留下「待清除」標記，
+      // 必須在讀取任何錄音之前先補清完成，成功後才移除標記。
+      if (hasPendingAudioClear()) {
+        await clearStoresOnDb(db, { switchOnFail: true });
+        setPendingAudioClear(false);
+      }
+      return db;
+    })();
+
     dbPromise.catch(() => {});
     return dbPromise;
   }
@@ -492,20 +541,26 @@ export function createIndexedDBAudioStore({
 
     async clearAll() {
       await memoryFallback.clearAll();
-      if (useMemoryFallback) return;
+      // 即使本次開啟已改用記憶體保存，仍必須嘗試清除真正的 IndexedDB 資料庫內容（AC-10）；
+      // 若當下無法清除，記下「待清除」布林標記，於下次啟動讀取任何錄音前先補清。
+      setPendingAudioClear(true);
+      let tempDb = null;
       try {
-        const db = await openDb();
-        await runWithTimeout((resolve, reject) => {
-          const tx = db.transaction(['audio', 'meta', 'notFound'], 'readwrite');
-          tx.objectStore('audio').clear();
-          tx.objectStore('meta').clear();
-          tx.objectStore('notFound').clear();
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => reject(tx.error || new Error('IDB clearAll error'));
-          tx.onabort = () => reject(new Error('IDB clearAll aborted'));
-        });
+        const db = useMemoryFallback
+          ? (tempDb = await openRawDb({ switchOnFail: false }))
+          : await openDb();
+        await clearStoresOnDb(db, { switchOnFail: false });
+        setPendingAudioClear(false);
       } catch {
-        // ignore
+        // 保留待清除標記，待下次啟動補清
+      } finally {
+        if (tempDb) {
+          try {
+            tempDb.close?.();
+          } catch {
+            // ignore
+          }
+        }
       }
     },
 
@@ -698,7 +753,7 @@ export function createAudioManager({
   const memoryNotFound = new Map(); // hash -> dateStr
   const badFileRetriedToday = new Map(); // hash -> dateStr（同一筆壞檔當天最多重抓一次）
   const inFlight = new Map(); // hash -> { controller, promise }
-  let pendingQueue = []; // [{ hash, token }]
+  let pendingQueue = []; // [{ hash, token }]（僅放本機沒有、需網路下載的項目）
   let activeFetchCount = 0;
 
   let sharedAudio = null;
@@ -709,7 +764,8 @@ export function createAudioManager({
   let cacheEpoch = 0;
   let prefetchEpoch = 0;
   let authFailedToken = null;
-  let networkBackoffUntil = 0;
+  let rateLimitBackoffUntil = 0; // 403 / 429：收到 online 事件仍須等滿冷卻時間
+  let transientBackoffUntil = 0; // 5xx / 逾時 / 斷線：收到 online 事件可解除
 
   function setMemoryBlob(hash, blob) {
     if (!blob) return;
@@ -821,6 +877,13 @@ export function createAudioManager({
     inFlight.clear();
   }
 
+  /**
+   * 網路恢復（online 事件）：解除因斷線或逾時造成的暫停，403／429 的暫停仍須等滿時間。
+   */
+  function handleOnline() {
+    transientBackoffUntil = 0;
+  }
+
   function isNotFoundInMemory(hash, todayStr) {
     const dateStr = memoryNotFound.get(hash);
     if (!dateStr) return false;
@@ -833,8 +896,25 @@ export function createAudioManager({
     if (!token) return false;
     if (isBrowserOffline()) return false;
     if (authFailedToken && authFailedToken === token) return false;
-    if (networkBackoffUntil && nowFn() < networkBackoffUntil) return false;
+    const now = nowFn();
+    if (rateLimitBackoffUntil && now < rateLimitBackoffUntil) return false;
+    if (transientBackoffUntil && now < transientBackoffUntil) return false;
     return true;
+  }
+
+  function enqueueNetworkFetch(hash, token, { front = false } = {}) {
+    if (!hash || !token) return;
+    if (memoryBlobs.has(hash) || inFlight.has(hash)) return;
+    if (isNotFoundInMemory(hash, getToday())) return;
+    if (!canFetchFromNetwork(token)) return;
+    if (pendingQueue.some((item) => item.hash === hash)) return;
+
+    if (front) {
+      pendingQueue.unshift({ hash, token });
+    } else {
+      pendingQueue.push({ hash, token });
+    }
+    pumpFetchQueue();
   }
 
   function pumpFetchQueue() {
@@ -868,26 +948,10 @@ export function createAudioManager({
 
     const taskPromise = (async () => {
       try {
+        if (cEpoch !== cacheEpoch || pEpoch !== prefetchEpoch) return;
+        if (memoryBlobs.has(hash) || !canFetchFromNetwork(token)) return;
+
         const todayStr = getToday();
-        // 先查本機持久保存與 404 紀錄，避免重複向 GitHub 下載
-        const cachedBlob = await audioStore.getAudio(hash, nowFn());
-        if (cEpoch !== cacheEpoch || pEpoch !== prefetchEpoch) return;
-        if (cachedBlob) {
-          setMemoryBlob(hash, cachedBlob);
-          return;
-        }
-
-        const cachedNotFound = await audioStore.isNotFound(hash, todayStr);
-        if (cEpoch !== cacheEpoch || pEpoch !== prefetchEpoch) return;
-        if (cachedNotFound) {
-          memoryNotFound.set(hash, todayStr);
-          return;
-        }
-
-        if (!canFetchFromNetwork(token)) {
-          return;
-        }
-
         const result = await fetchAudioFromGitHub(hash, token, {
           timeoutMs,
           signal: controller?.signal,
@@ -905,14 +969,17 @@ export function createAudioManager({
         } else if (result.reason === 'auth_error') {
           authFailedToken = token;
           pendingQueue = [];
+        } else if (result.reason === 'rate_limit') {
+          // 403 / 429：須等滿冷卻時間（不受 online 事件解除）
+          rateLimitBackoffUntil = nowFn() + errorCooldownMs;
+          pendingQueue = [];
         } else if (
-          result.reason === 'rate_limit'
-          || result.reason === 'http_error'
+          result.reason === 'http_error'
           || result.reason === 'timeout'
           || result.reason === 'network_error'
         ) {
-          // 429、5xx、逾時或連線失敗後暫停一段時間再試，避免連續翻卡送出大量失敗請求
-          networkBackoffUntil = nowFn() + errorCooldownMs;
+          // 5xx、逾時或連線失敗：暫停冷卻，收到 online 事件可解除
+          transientBackoffUntil = nowFn() + errorCooldownMs;
           pendingQueue = [];
         }
       } catch {
@@ -932,8 +999,9 @@ export function createAudioManager({
   }
 
   /**
-   * 預先下載目前卡片與接下來 3 張的單字與例句（同時最多 2 個請求）。
-   * 離線時仍會將本機已保存的錄音預熱進記憶體，讓點按時同步出聲。
+   * 預熱與預先下載目前卡片與接下來 3 張的單字與例句：
+   * 1. 本機預熱（IndexedDB → 記憶體）完全獨立，不受暫停、離線、權杖失效或 2 個下載名額限制。
+   * 2. 只有本機沒有且未標記今日 404 的項目，才進入最多 2 並發的網路下載佇列。
    */
   function prefetchCards(cards, { token = '', mode = 'github', accent = 'en-US' } = {}) {
     if (mode !== 'github' || !token || accent !== 'en-US') {
@@ -956,33 +1024,40 @@ export function createAudioManager({
       }
     }
 
+    pendingQueue = [];
     if (hashes.length === 0) {
-      pendingQueue = [];
       return;
     }
 
     const cEpoch = cacheEpoch;
     const pEpoch = prefetchEpoch;
-    const nextQueue = [];
+
     for (const hash of hashes) {
       if (memoryBlobs.has(hash)) continue;
-      if (isBrowserOffline()) {
-        // 離線時只從本機保存預熱進記憶體，絕不發起網路請求
-        audioStore.getAudio(hash, nowFn()).then((blob) => {
-          if (cEpoch === cacheEpoch && pEpoch === prefetchEpoch && blob) {
-            setMemoryBlob(hash, blob);
+      // 本機預熱與網路下載完全分開：先無條件嘗試從 IndexedDB 讀進記憶體
+      (async () => {
+        try {
+          const cachedBlob = await audioStore.getAudio(hash, nowFn());
+          if (cEpoch !== cacheEpoch || pEpoch !== prefetchEpoch) return;
+          if (cachedBlob) {
+            setMemoryBlob(hash, cachedBlob);
+            return;
           }
-        }).catch(() => {});
-        continue;
-      }
-      if (!inFlight.has(hash)) {
-        nextQueue.push({ hash, token });
-      }
-    }
 
-    pendingQueue = nextQueue;
-    if (!isBrowserOffline()) {
-      pumpFetchQueue();
+          const todayStr = getToday();
+          if (isNotFoundInMemory(hash, todayStr)) return;
+          const cachedNotFound = await audioStore.isNotFound(hash, todayStr);
+          if (cEpoch !== cacheEpoch || pEpoch !== prefetchEpoch) return;
+          if (cachedNotFound) {
+            memoryNotFound.set(hash, todayStr);
+            return;
+          }
+
+          enqueueNetworkFetch(hash, token);
+        } catch {
+          // ignore
+        }
+      })();
     }
   }
 
@@ -1000,10 +1075,7 @@ export function createAudioManager({
     }
 
     badFileRetriedToday.set(hash, todayStr);
-    if (canFetchFromNetwork(token) && !inFlight.has(hash)) {
-      pendingQueue.unshift({ hash, token });
-      pumpFetchQueue();
-    }
+    enqueueNetworkFetch(hash, token, { front: true });
   }
 
   /**
@@ -1201,10 +1273,7 @@ export function createAudioManager({
         setMemoryBlob(hash, storedBlob);
         return;
       }
-      if (canFetchFromNetwork(token) && !inFlight.has(hash) && !isNotFoundInMemory(hash, getToday())) {
-        pendingQueue.unshift({ hash, token });
-        pumpFetchQueue();
-      }
+      enqueueNetworkFetch(hash, token, { front: true });
     }).catch(() => {});
 
     return spokeFallback;
@@ -1221,13 +1290,15 @@ export function createAudioManager({
     memoryNotFound.clear();
     badFileRetriedToday.clear();
     authFailedToken = null;
-    networkBackoffUntil = 0;
+    rateLimitBackoffUntil = 0;
+    transientBackoffUntil = 0;
     await audioStore.clearAll();
   }
 
   return {
     prefetchCards,
     cancelPrefetch,
+    handleOnline,
     speak,
     stop,
     clearCache,
