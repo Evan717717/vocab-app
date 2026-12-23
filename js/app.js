@@ -58,9 +58,11 @@ import {
 import { translateExampleText, translateSingleSentence } from './translate.js';
 import {
   MAX_MANUAL_PHRASE_WORDS,
+  extractExampleSentenceLines,
   findExistingWordForLookup,
   findPhrasesAtWord,
   formatLookupErrorMessage,
+  groupExampleLines,
   lookupManualPhraseRange,
   lookupSingleWord,
   splitExampleRawLines,
@@ -252,6 +254,9 @@ const state = {
   tokenEpoch: 0,
   activeModeLoad: null,
   pendingInitialGithubReload: false,
+  activeSpeakBtn: null,
+  speakingLineIndex: null,
+  speakFeedbackSeq: 0,
 };
 
 let modeLoadSeq = 0;
@@ -323,7 +328,9 @@ function restoreCurrentModeView() {
 }
 
 function stopAllAudio() {
+  state.speakFeedbackSeq += 1;
   audioManager.stop();
+  clearSpeakingButtonState();
 }
 
 function prefetchUpcomingAudio() {
@@ -381,8 +388,8 @@ function bindElements() {
     'front-sky', 'front-plant', 'back-sky', 'back-plant',
     'front-level', 'front-due', 'front-word', 'front-pos', 'front-speak-btn',
     'back-word', 'back-pos', 'back-level', 'back-edit-btn', 'back-speak-word-btn',
-    'back-meaning', 'back-example-section', 'back-example', 'back-example-translation',
-    'back-translate-example-btn', 'back-speak-example-btn',
+    'back-meaning', 'back-example-section', 'back-example-header', 'back-example', 'back-example-translation',
+    'back-translate-example-btn',
     'back-similar-section', 'back-similar',
     'back-note-section', 'back-note',
     'back-detail-section', 'back-detail',
@@ -1845,10 +1852,37 @@ async function handleToggleLineTranslation(lineObj, btnEl) {
   }
 }
 
+const LINE_SPEAK_ICON_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>';
+
 function renderExampleLineActions(lineObj, lineIndex) {
   const { actionsEl, note } = lineObj;
   if (!actionsEl) return;
   actionsEl.innerHTML = '';
+  lineObj.speakBtn = null;
+
+  // T-012 #5：每一句的按鈕列最前面加「發音」圖示按鈕，只唸這一句
+  if (isAnyPronunciationSupported()) {
+    const speakBtn = document.createElement('button');
+    speakBtn.type = 'button';
+    speakBtn.className = 'example-note-btn example-speak-btn';
+    speakBtn.setAttribute('aria-label', '唸出這句例句');
+    speakBtn.title = '發音';
+    speakBtn.innerHTML = LINE_SPEAK_ICON_SVG;
+    const isCurrentlySpeaking = state.speakingLineIndex === lineIndex && state.activeSpeakBtn !== null;
+    if (isCurrentlySpeaking) {
+      speakBtn.classList.add('speaking');
+      speakBtn.setAttribute('aria-pressed', 'true');
+      state.activeSpeakBtn = speakBtn;
+    } else {
+      speakBtn.setAttribute('aria-pressed', 'false');
+    }
+    speakBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      speakWithButtonFeedback(lineObj.rawLine, speakBtn, { lineIndex });
+    });
+    lineObj.speakBtn = speakBtn;
+    actionsEl.appendChild(speakBtn);
+  }
 
   const hasChunks = Boolean(note && Array.isArray(note.chunks) && note.chunks.length >= 2);
   const hasGrammar = Boolean(note && Array.isArray(note.grammar) && note.grammar.length > 0);
@@ -1960,15 +1994,98 @@ function abortAllLineTranslations() {
   }
 }
 
-function renderBackExample(word) {
+function renderExampleLinesIntoContainer(container, groups, { showGroupNumbers = false } = {}) {
+  const mode = getCurrentMode();
+  const lineObjs = [];
+  let lineIndex = 0;
+
+  groups.forEach((groupLines, groupIdx) => {
+    let targetParent = container;
+    if (showGroupNumbers) {
+      const groupEl = document.createElement('div');
+      groupEl.className = 'example-group';
+      groupEl.dataset.groupIndex = String(groupIdx);
+
+      const groupLabel = document.createElement('div');
+      groupLabel.className = 'section-label example-group-label';
+      groupLabel.textContent = `例句 ${groupIdx + 1}`;
+      groupEl.appendChild(groupLabel);
+      container.appendChild(groupEl);
+      targetParent = groupEl;
+    }
+
+    for (const rawLine of groupLines) {
+      const currentLineIndex = lineIndex;
+      lineIndex += 1;
+      const tokens = tokenizeExampleLine(rawLine);
+      const note = notesManager.getNoteSync(rawLine, mode);
+
+      const lineBlock = document.createElement('div');
+      lineBlock.className = 'example-line-block';
+      lineBlock.dataset.lineIndex = String(currentLineIndex);
+
+      const sentenceEl = document.createElement('div');
+      sentenceEl.className = 'example-line-sentence';
+
+      const actionsEl = document.createElement('div');
+      actionsEl.className = 'example-line-actions example-notes-bar hidden';
+
+      const grammarEl = document.createElement('div');
+      grammarEl.className = 'example-grammar-box hidden';
+
+      const translationEl = document.createElement('div');
+      translationEl.className = 'example-line-translation hidden';
+
+      const lineObj = {
+        rawLine,
+        tokens,
+        note,
+        isSplit: false,
+        selectedChunkIndex: null,
+        grammarOpen: false,
+        translationOpen: false,
+        translationReqSeq: 0,
+        translationAbort: null,
+        wordButtons: new Map(),
+        chunkButtons: new Map(),
+        speakBtn: null,
+        lineBlock,
+        sentenceEl,
+        actionsEl,
+        grammarEl,
+        translationEl,
+      };
+
+      renderExampleLineSentence(lineObj, currentLineIndex);
+      lineBlock.appendChild(sentenceEl);
+      lineBlock.appendChild(actionsEl);
+      lineBlock.appendChild(grammarEl);
+      lineBlock.appendChild(translationEl);
+      targetParent.appendChild(lineBlock);
+
+      lineObjs.push(lineObj);
+    }
+  });
+
+  state.lookupExampleLines = lineObjs;
+  lineObjs.forEach((lineObj, idx) => {
+    renderExampleLineActions(lineObj, idx);
+  });
+}
+
+function renderBackExample(word, { overrideLines = null } = {}) {
   const container = el['back-example'];
   if (!container) return;
   abortAllLineTranslations();
   container.innerHTML = '';
   state.lookupExampleLines = [];
 
-  const exampleText = word?.example || '';
-  if (!exampleText.trim()) {
+  const isSenseOverride = Array.isArray(overrideLines);
+  const groups = isSenseOverride
+    ? (overrideLines.length > 0 ? [overrideLines] : [])
+    : groupExampleLines(word?.example || '');
+
+  if (groups.length === 0) {
     el['back-example-section']?.classList.add('hidden');
     return;
   }
@@ -1976,67 +2093,15 @@ function renderBackExample(word) {
   // 既有假 DOM 單元測試會直接讀 back-example.textContent（無子節點自動串接），
   // 真實瀏覽器（typeof Node !== 'undefined'）則由子節點自動組成 textContent
   if (typeof Node === 'undefined') {
-    container.textContent = exampleText;
+    container.textContent = groups.flat().join('\n');
   }
 
-  const mode = getCurrentMode();
-  const rawLines = splitExampleRawLines(exampleText);
-  const lineObjs = [];
+  const showGroupNumbers = !isSenseOverride && groups.length >= 2;
+  if (el['back-example-header']) {
+    el['back-example-header'].classList.toggle('hidden', showGroupNumbers);
+  }
 
-  rawLines.forEach((rawLine, lineIndex) => {
-    const tokens = tokenizeExampleLine(rawLine);
-    const note = notesManager.getNoteSync(rawLine, mode);
-
-    const lineBlock = document.createElement('div');
-    lineBlock.className = 'example-line-block';
-    lineBlock.dataset.lineIndex = String(lineIndex);
-
-    const sentenceEl = document.createElement('div');
-    sentenceEl.className = 'example-line-sentence';
-
-    const actionsEl = document.createElement('div');
-    actionsEl.className = 'example-line-actions example-notes-bar hidden';
-
-    const grammarEl = document.createElement('div');
-    grammarEl.className = 'example-grammar-box hidden';
-
-    const translationEl = document.createElement('div');
-    translationEl.className = 'example-line-translation hidden';
-
-    const lineObj = {
-      rawLine,
-      tokens,
-      note,
-      isSplit: false,
-      selectedChunkIndex: null,
-      grammarOpen: false,
-      translationOpen: false,
-      translationReqSeq: 0,
-      translationAbort: null,
-      wordButtons: new Map(),
-      chunkButtons: new Map(),
-      lineBlock,
-      sentenceEl,
-      actionsEl,
-      grammarEl,
-      translationEl,
-    };
-
-    renderExampleLineSentence(lineObj, lineIndex);
-    lineBlock.appendChild(sentenceEl);
-    lineBlock.appendChild(actionsEl);
-    lineBlock.appendChild(grammarEl);
-    lineBlock.appendChild(translationEl);
-    container.appendChild(lineBlock);
-
-    lineObjs.push(lineObj);
-  });
-
-  state.lookupExampleLines = lineObjs;
-  lineObjs.forEach((lineObj, lineIndex) => {
-    renderExampleLineActions(lineObj, lineIndex);
-  });
-
+  renderExampleLinesIntoContainer(container, groups, { showGroupNumbers });
   el['back-example-section']?.classList.remove('hidden');
 }
 
@@ -2130,9 +2195,8 @@ function renderCardContent(word, { grow = false } = {}) {
   const speechOk = isAnyPronunciationSupported();
   el['front-speak-btn'].classList.toggle('hidden', !speechOk);
   el['back-speak-word-btn'].classList.toggle('hidden', !speechOk);
-  el['back-speak-example-btn'].classList.toggle('hidden', !speechOk);
 
-  // 預先下載目前與接下來 3 張卡片的單字與例句錄音、以及例句拆句說明（非阻塞）
+  // 預先下載目前與接下來 3 張卡片的單字與每一行例句錄音、以及例句拆句說明（非阻塞）
   prefetchUpcomingAudio();
   prefetchUpcomingNotes();
 }
@@ -2183,6 +2247,7 @@ function renderCurrentCard(withEnterAnimation = false) {
 function flipCard() {
   if (state.dueQueue.length === 0 || state.isAnimating) return;
   closeWordLookupPanel({ stopAudio: true });
+  stopAllAudio();
   state.isFlipped = !state.isFlipped;
   el['card-front'].classList.toggle('hidden', state.isFlipped);
   el['card-back'].classList.toggle('hidden', !state.isFlipped);
@@ -4623,15 +4688,49 @@ function handleWordFormSubmit(e) {
   }
 }
 
-function speakWithButtonFeedback(text, buttonEl) {
+function clearSpeakingButtonState() {
+  if (state.activeSpeakBtn) {
+    state.activeSpeakBtn.classList?.remove('speaking');
+    if (state.activeSpeakBtn.classList?.contains('example-speak-btn')) {
+      state.activeSpeakBtn.setAttribute('aria-pressed', 'false');
+    }
+    state.activeSpeakBtn = null;
+  }
+  state.speakingLineIndex = null;
+}
+
+function speakWithButtonFeedback(text, buttonEl, { lineIndex = null } = {}) {
   if (!text) return;
+  const seq = ++state.speakFeedbackSeq;
+  clearSpeakingButtonState();
   audioManager.speak(text, {
     lang: state.settings.accent,
     rate: state.settings.rate,
     token: getToken(),
     mode: getCurrentMode(),
-    onStart: () => buttonEl?.classList.add('speaking'),
-    onEnd: () => buttonEl?.classList.remove('speaking'),
+    onStart: () => {
+      if (seq !== state.speakFeedbackSeq) return;
+      clearSpeakingButtonState();
+      const targetBtn = lineIndex !== null
+        ? (state.lookupExampleLines[lineIndex]?.speakBtn || buttonEl)
+        : buttonEl;
+      state.activeSpeakBtn = targetBtn || null;
+      state.speakingLineIndex = lineIndex;
+      targetBtn?.classList?.add('speaking');
+      if (targetBtn?.classList?.contains('example-speak-btn')) {
+        targetBtn.setAttribute('aria-pressed', 'true');
+      }
+    },
+    onEnd: () => {
+      if (seq === state.speakFeedbackSeq) {
+        clearSpeakingButtonState();
+      } else {
+        buttonEl?.classList?.remove('speaking');
+        if (buttonEl?.classList?.contains('example-speak-btn')) {
+          buttonEl.setAttribute('aria-pressed', 'false');
+        }
+      }
+    },
   });
 }
 
@@ -4823,12 +4922,6 @@ function bindEvents() {
     e.stopPropagation();
     const word = state.dueQueue[0];
     if (word) speakWithButtonFeedback(word.word, el['back-speak-word-btn']);
-  });
-
-  el['back-speak-example-btn'].addEventListener('click', (e) => {
-    e.stopPropagation();
-    const word = state.dueQueue[0];
-    if (word && word.example) speakWithButtonFeedback(word.example, el['back-speak-example-btn']);
   });
 
   if (el['back-translate-example-btn']) {

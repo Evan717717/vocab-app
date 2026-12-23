@@ -12,7 +12,7 @@
 import { DATA_OWNER, DATA_REPO } from './github.js';
 import { computeAudioHash, normalizeAudioText } from './audio.js';
 import { normalizeDictKey } from './autofill.js';
-import { splitExampleRawLines, tokenizeExampleLine } from './word-lookup.js';
+import { extractExampleSentenceLines, tokenizeExampleLine } from './word-lookup.js';
 
 export const NOTES_IDB_NAME = 'vocab_app_notes_v1';
 export const NOTES_IDB_VERSION = 1;
@@ -790,7 +790,7 @@ export function createSentenceNotesManager({
     const prefixes = new Set();
     for (const card of cards.slice(0, NOTES_PREFETCH_CARDS)) {
       if (!card || !card.example) continue;
-      for (const line of splitExampleRawLines(card.example)) {
+      for (const line of extractExampleSentenceLines(card.example)) {
         const hash = computeSentenceLineHash(line);
         if (hash) prefixes.add(hash.slice(0, 2));
       }

@@ -2328,27 +2328,44 @@ textarea:focus-visible {
   margin-top: 8px;
 }
 
+.example-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.example-group + .example-group {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.example-group-label {
+  margin-bottom: 0;
+}
+
 .example-line-sentence {
-  line-height: 1.85;
+  font-size: 1.0625rem;
+  line-height: 31px;
   overflow-wrap: anywhere;
 }
 
 .example-word-btn {
   display: inline;
-  padding: 2px 3px;
-  margin: 0;
-  border: 1px solid transparent;
-  border-radius: 6px;
+  padding: 0 2px;
+  margin: 0 -2px;
+  border: 0;
+  border-radius: 5px;
   background: transparent;
   color: inherit;
   font: inherit;
-  line-height: inherit;
+  line-height: 31px;
   letter-spacing: inherit;
   cursor: pointer;
   vertical-align: baseline;
   text-align: left;
   -webkit-tap-highlight-color: transparent;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
 }
 
 .example-word-btn:hover {
@@ -2357,20 +2374,21 @@ textarea:focus-visible {
 
 .example-word-btn:focus-visible {
   outline: 2px solid var(--go);
-  outline-offset: 2px;
+  outline-offset: 1px;
 }
 
 .example-word-btn.selected {
   background: var(--mark-bg);
   color: var(--mark-text);
-  border-color: var(--go);
+  box-shadow: inset 0 0 0 1.5px var(--go);
   font-weight: 600;
 }
 
 .example-word-btn.range-anchor {
   background: var(--mark-bg);
   color: var(--mark-text);
-  border: 1px dashed var(--go);
+  outline: 1.5px dashed var(--go);
+  outline-offset: -1.5px;
   font-weight: 600;
 }
 
@@ -2679,6 +2697,12 @@ textarea:focus-visible {
   gap: 6px;
 }
 
+@media (min-width: 375px) {
+  .example-line-actions {
+    flex-wrap: nowrap;
+  }
+}
+
 .example-note-btn {
   display: inline-flex;
   align-items: center;
@@ -2694,6 +2718,19 @@ textarea:focus-visible {
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.example-speak-btn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+
+.example-speak-btn.speaking {
+  background: var(--go);
+  color: var(--go-ink);
+  border-color: var(--go);
 }
 
 .example-note-btn[aria-expanded="true"] {
