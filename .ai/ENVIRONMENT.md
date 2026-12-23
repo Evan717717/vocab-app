@@ -17,7 +17,7 @@
 | 安裝依賴 | 不需要（App 執行零依賴） | 直接可執行 | 2026-12-22（`task/T-004`） |
 | 本機預覽啟動 | 專案根目錄執行 `python3 -m http.server 8765 --bind 127.0.0.1`，瀏覽器開 `http://127.0.0.1:8765` | 顯示首次設定畫面，可點範例模式試用 | 2026-12-22（`task/T-001`） |
 | 正常停止 | `Ctrl+C` 結束 `http.server` | 程序停止 | 2026-12-22（`task/T-001`） |
-| 驗收／自動測試 | 專案根目錄執行 `node --test tests/*.test.mjs` | 137/137 測試通過（含 T-001～T-008） | 2026-12-23（`task/T-008`，Node v22.23.5） |
+| 驗收／自動測試 | 專案根目錄執行 `node --test tests/*.test.mjs` | 142/142 測試通過（含 T-001～T-008 與 PR #16 審查修正） | 2026-12-23（`task/T-008`，Node v22.23.5） |
 | 安全檢查 | `rg -n "(ghp_\|github_pat_\|gho_\|ghs_\|AIza\|sk-\|BEGIN PRIVATE KEY)" . --glob '!dict/*' --glob '!.ai/*'` | 僅允許 `index.html` 的 placeholder 文字，無真實權杖 | 2026-12-23（`task/T-008`） |
 | 重建精簡字典（僅字典更新時） | 於暫存目錄下載 ECDICT `ecdict.csv` 並安裝 `opencc-js` 後執行 `NODE_PATH=/tmp/ecdict-build/node_modules node tools/build_dict.mjs /tmp/ecdict-build/ecdict.csv` | 產生 `dict/*.json`（555 檔、59,137 詞、單檔 gzip <= 100 KB） | 2026-12-22（`task/T-004`） |
 | 建置或打包 | 不需要（GitHub Pages 直接服務根目錄靜態檔與 `dict/*.json`） | — | 2026-12-22（`task/T-004`） |

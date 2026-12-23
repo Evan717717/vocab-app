@@ -661,6 +661,7 @@ test('T-008 AC-05 / AC-06: 搜尋編輯保留搜尋與捲動、不改今日卡�
     assert.equal(updatedCharlie.meaning, '未到期（已修改）');
 
     // 2. 編輯等級 1 delta（取消 + 有未存修改切頁放棄確認）
+    app.advanceMs(500);
     const deltaRow = app.el('search-results-list').children.find((c) => c.dataset.wordId === 'w-lv1');
     await deltaRow.click();
     assert.equal(app.el('word-form-reset-btn').textContent, '開始複習');
@@ -678,6 +679,7 @@ test('T-008 AC-05 / AC-06: 搜尋編輯保留搜尋與捲動、不改今日卡�
     assert.equal(app.el('search-input').value, 'a');
     assert.equal(app.el('search-results-scroll').scrollTop, 180);
 
+    app.advanceMs(500);
     const alphaRow = app.el('search-results-list').children.find((c) => c.dataset.wordId === 'w-cur');
     await alphaRow.click();
     app.el('word-form-meaning').value = '第一張（搜尋修改）';
@@ -756,6 +758,7 @@ test('T-008 AC-07 / AC-08: 重來規則、進度總數、不計連續天數、�
     assert.equal(app.el('streak-badge').classList.contains('hidden'), true, '重來不可增加連續天數');
 
     // 對等級 1 amity 按「開始複習」
+    app.advanceMs(500);
     const lv1Row = app.el('search-results-list').children.find((c) => c.dataset.wordId === 'w-lv1');
     await lv1Row.click();
     assert.equal(app.el('word-form-reset-btn').textContent, '開始複習');
@@ -768,6 +771,7 @@ test('T-008 AC-07 / AC-08: 重來規則、進度總數、不計連續天數、�
     assert.equal(resetLv1.lastReviewed, null);
 
     // 對今日到期 avocado 按重來 → 移出今日清單，剩餘 3 → 2 張
+    app.advanceMs(500);
     const due3Row = app.el('search-results-list').children.find((c) => c.dataset.wordId === 'w-due3');
     await due3Row.click();
     await app.el('word-form-reset-btn').click();

@@ -75,6 +75,7 @@ import {
 const BATCH_SYNC_THRESHOLD = 10;
 const REVIEW_INPUT_GUARD_MS = 400;
 const ADD_SAVE_GUARD_MS = 400;
+const SEARCH_ROW_INPUT_GUARD_MS = 400;
 const ALL_VIEW_IDS = ['setup-view', 'loading-view', 'review-view', 'done-view', 'search-view', 'word-form-view'];
 
 function createEmptyAutofillDraftData() {
@@ -163,6 +164,7 @@ const state = {
   isAnimating: false,
   reviewInputGuardUntil: 0,
   addSaveGuardUntil: 0,
+  searchInputGuardUntil: 0,
   pending: loadPendingChanges(initialMeta.mode),
   undoGuards: initialMeta.mode === 'github' ? loadUndoGuards() : {},
   settings: loadSettings(),
@@ -441,7 +443,7 @@ function updateSyncIndicator(overrideState, overrideText) {
     } else if (count > 0) {
       visualState = 'pending';
       text = `待同步 ${count}`;
-    } else if (state.lastLoadFailed) {
+    } else if (state.lastLoadFailed || (getActiveViewId() === 'setup-view' && state.words.length === 0)) {
       visualState = 'error';
       text = '連線失敗';
     } else {
@@ -1163,6 +1165,30 @@ function rebuildQueueFromWords() {
   renderCurrentCard(true);
 }
 
+function mergeDueQueuePreservingOrder(prevQueue, allWords, todayStr) {
+  const freshDue = getDueWords(allWords, todayStr);
+  if (!Array.isArray(prevQueue) || prevQueue.length === 0) {
+    return freshDue;
+  }
+  const freshById = new Map(freshDue.map((w) => [w.id, w]));
+  const kept = [];
+  const seen = new Set();
+  for (const prev of prevQueue) {
+    if (!prev || !prev.id) continue;
+    const updated = freshById.get(prev.id);
+    if (updated) {
+      kept.push(updated);
+      seen.add(prev.id);
+    }
+  }
+  for (const item of freshDue) {
+    if (!seen.has(item.id)) {
+      kept.push(item);
+    }
+  }
+  return kept;
+}
+
 function refreshDueQueueAfterSync() {
   const prevToday = state.todayStr;
   const currentToday = getEffectiveTodayStr();
@@ -1173,8 +1199,18 @@ function refreshDueQueueAfterSync() {
   }
 
   const activeView = getActiveViewId();
+  const fromSearchEditSync = Boolean(state.preserveDueOrderOnNextSync);
+  state.preserveDueOrderOnNextSync = false;
+  const preserveOrder = !dateChanged && (
+    activeView === 'search-view'
+    || (activeView === 'word-form-view' && state.wordFormMode === 'edit' && state.editReturnTarget === 'search')
+    || fromSearchEditSync
+  );
+
   if (activeView === 'word-form-view' || activeView === 'search-view') {
-    state.dueQueue = getDueWords(state.words, state.todayStr);
+    state.dueQueue = preserveOrder
+      ? mergeDueQueuePreservingOrder(state.dueQueue, state.words, state.todayStr)
+      : getDueWords(state.words, state.todayStr);
     if (dateChanged) {
       state.needsQueueRebuildOnToday = true;
     }
@@ -1188,7 +1224,9 @@ function refreshDueQueueAfterSync() {
   const prevCurrent = state.dueQueue[0] || null;
   const prevQueueLen = state.dueQueue.length;
 
-  state.dueQueue = getDueWords(state.words, state.todayStr);
+  state.dueQueue = preserveOrder
+    ? mergeDueQueuePreservingOrder(state.dueQueue, state.words, state.todayStr)
+    : getDueWords(state.words, state.todayStr);
   const nextCurrent = state.dueQueue[0] || null;
 
   if (activeView !== 'review-view' && activeView !== 'done-view') {
@@ -1620,6 +1658,12 @@ async function saveTokenFromSettings(token) {
 }
 
 async function loadDemoSamples() {
+  const interruptedInitialLoad = Boolean(
+    state.activeModeLoad
+    && getCurrentMode() === 'github'
+    && getToken()
+    && state.words.length === 0,
+  );
   const reqId = ++modeLoadSeq;
   activeTokenSaveSeq += 1; // 切到範例模式使先前進行中的儲存權杖作廢
   state.activeModeLoad = null;
@@ -1658,12 +1702,28 @@ async function loadDemoSamples() {
     if (reqId !== modeLoadSeq) {
       return;
     }
+    showToast(err.message || '載入範例資料失敗', 3500);
+    const token = getToken();
+    if (interruptedInitialLoad && getCurrentMode() === 'github' && token) {
+      try {
+        await loadFromGitHub(token);
+      } catch (reloadErr) {
+        if (getCurrentMode() === 'github' && getActiveViewId() === 'loading-view') {
+          showView('setup-view');
+          updateSyncIndicator();
+          if (el['setup-error']) {
+            el['setup-error'].textContent = reloadErr.message || '無法連線 GitHub，請重新檢查權杖。';
+            el['setup-error'].classList.remove('hidden');
+          }
+        }
+      }
+      return;
+    }
     showView(previousView);
     updateSyncIndicator();
-    if (previousView === 'review-view' && getCurrentMode() === 'github' && getToken() && state.settings.accent === 'en-US') {
+    if (previousView === 'review-view' && getCurrentMode() === 'github' && token && state.settings.accent === 'en-US') {
       prefetchUpcomingAudio();
     }
-    showToast(err.message || '載入範例資料失敗', 3500);
   }
 }
 
@@ -2316,6 +2376,9 @@ function hideResetBanner() {
   if (el['word-form-reset-banner']) {
     el['word-form-reset-banner'].classList.add('hidden');
   }
+  if (el['word-form-reset-btn']) {
+    el['word-form-reset-btn'].classList.remove('hidden');
+  }
 }
 
 function clearEditSessionState() {
@@ -2450,6 +2513,7 @@ function createSearchRowElement(word) {
   btn.appendChild(body);
 
   btn.addEventListener('click', () => {
+    if (Date.now() < state.searchInputGuardUntil) return;
     openEditViewForWord(word.id, { returnTo: 'search' });
   });
 
@@ -2502,6 +2566,10 @@ function renderSearchView({ preserveBatchCount = false, restoreScroll = false } 
   const prevRendered = state.searchRenderedCount;
   if (el['search-total-count']) {
     el['search-total-count'].textContent = `共 ${state.words.length} 個單字`;
+  }
+  // 中文輸入法選字期間不可覆寫輸入框或重繪列表，等 compositionend 完成後再更新（PR #16 必修 2）
+  if (state.isSearchComposing) {
+    return;
   }
   if (el['search-input'] && el['search-input'].value !== state.searchQuery) {
     el['search-input'].value = state.searchQuery;
@@ -2602,6 +2670,7 @@ function enterSearchMode() {
 }
 
 function returnToSearchView() {
+  state.searchInputGuardUntil = Date.now() + SEARCH_ROW_INPUT_GUARD_MS;
   clearEditSessionState();
   enterSearchMode();
 }
@@ -2744,7 +2813,13 @@ function handleWordFormResetRequest() {
       ? '等級 1 會變成等級 2，明天開始複習。'
       : `等級 ${latest.level} 會變回等級 2，明天開始複習。`;
   }
+  // 直接取代「重來」按鈕位置並捲動確保確認內容完整可見（PR #16 必修 3）
+  el['word-form-reset-btn']?.classList.add('hidden');
   el['word-form-reset-banner']?.classList.remove('hidden');
+  el['word-form-reset-banner']?.scrollIntoView?.({ block: 'nearest' });
+  if (el['word-form-view'] && typeof el['word-form-view'].scrollHeight === 'number') {
+    el['word-form-view'].scrollTop = el['word-form-view'].scrollHeight;
+  }
 }
 
 function handleWordFormResetConfirm() {
@@ -2863,10 +2938,10 @@ function restoreReviewView({ preferBackForWordId = null } = {}) {
 
   el['card-front'].classList.toggle('hidden', state.isFlipped);
   el['card-back'].classList.toggle('hidden', !state.isFlipped);
+  showView('review-view');
   if (cardChanged) {
     resetCardScrollPositions();
   }
-  showView('review-view');
   updateSkyState('review-view');
   renderTopbar();
   updateUndoUI();
@@ -3064,6 +3139,10 @@ function handleWordFormSubmit(e) {
     saveCachedWords(state.words, mode);
     updateSyncIndicator();
 
+    const wasFromSearch = state.editReturnTarget === 'search';
+    if (wasFromSearch) {
+      state.preserveDueOrderOnNextSync = true;
+    }
     returnFromEdit();
     showToast(`已更新「${editedWord.word}」`);
 
