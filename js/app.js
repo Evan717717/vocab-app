@@ -17,6 +17,7 @@ import {
   clearCachedWords,
   clearPendingChanges,
   clearToken,
+  getCachedExampleTranslation,
   getToken,
   loadAddDraft,
   loadCachedWords,
@@ -25,6 +26,7 @@ import {
   loadSettings,
   loadUndoGuards,
   saveAddDraft,
+  saveCachedExampleTranslation,
   saveCachedWords,
   saveMeta,
   savePendingChanges,
@@ -52,11 +54,21 @@ import {
   computeAutofillPatch,
   lookupWordAutofill,
 } from './autofill.js';
+import { translateExampleText } from './translate.js';
 
 const BATCH_SYNC_THRESHOLD = 10;
 const REVIEW_INPUT_GUARD_MS = 400;
 const ADD_SAVE_GUARD_MS = 400;
 const ALL_VIEW_IDS = ['setup-view', 'loading-view', 'review-view', 'done-view', 'word-form-view'];
+
+function createEmptyAutofillDraftData() {
+  return {
+    sourceWordKey: null,
+    autoFields: [],
+    pickedExample: null,
+    exampleCandidates: [],
+  };
+}
 
 function createEmptyAddDraft() {
   return {
@@ -67,6 +79,7 @@ function createEmptyAddDraft() {
     similar: '',
     note: '',
     moreExpanded: false,
+    autofill: createEmptyAutofillDraftData(),
   };
 }
 
@@ -81,7 +94,45 @@ function createEmptyAutofillState() {
   };
 }
 
+function createAutofillStateFromDraft(draft) {
+  const af = createEmptyAutofillState();
+  const saved = draft && draft.autofill;
+  if (!saved || typeof saved !== 'object') return af;
+  if (typeof saved.sourceWordKey === 'string' && saved.sourceWordKey.trim()) {
+    af.sourceWordKey = saved.sourceWordKey.trim();
+  }
+  if (Array.isArray(saved.autoFields)) {
+    for (const field of saved.autoFields) {
+      if (['pos', 'meaning', 'example', 'similar'].includes(field)) {
+        af.autoFields.add(field);
+      }
+    }
+  }
+  if (typeof saved.pickedExample === 'string' && saved.pickedExample) {
+    af.pickedExample = saved.pickedExample;
+  }
+  if (Array.isArray(saved.exampleCandidates)) {
+    af.exampleCandidates = saved.exampleCandidates.filter((s) => typeof s === 'string' && s);
+  }
+  return af;
+}
+
+function serializeAutofillState(af) {
+  if (!af) return createEmptyAutofillDraftData();
+  return {
+    sourceWordKey: af.sourceWordKey || null,
+    autoFields: Array.from(af.autoFields || []),
+    pickedExample: af.pickedExample || null,
+    exampleCandidates: Array.isArray(af.exampleCandidates) ? [...af.exampleCandidates] : [],
+  };
+}
+
 const initialMeta = loadMeta();
+// 已有權杖時，重開 App 一律回到自己的單字庫，不停在範例模式（T-005）
+if (initialMeta.mode === 'demo' && getToken()) {
+  initialMeta.mode = 'github';
+  saveMeta(initialMeta);
+}
 const initialAddDrafts = {
   github: loadAddDraft('github') || createEmptyAddDraft(),
   demo: loadAddDraft('demo') || createEmptyAddDraft(),
@@ -122,10 +173,14 @@ const state = {
   autofillRequestSeq: 0,
   autofillAbortController: null,
   addAutofillStates: {
-    github: createEmptyAutofillState(),
-    demo: createEmptyAutofillState(),
+    github: createAutofillStateFromDraft(initialAddDrafts.github),
+    demo: createAutofillStateFromDraft(initialAddDrafts.demo),
   },
   editAutofillState: createEmptyAutofillState(),
+  translationRequestSeq: 0,
+  translationAbortController: null,
+  translationExpanded: false,
+  translationFailed: false,
   selectedPos: [],
   extraPosOptions: [],
   todayStr: getTodayDateStr(),
@@ -163,6 +218,7 @@ function $(id) {
 
 function bindElements() {
   const ids = [
+    'app', 'demo-banner', 'demo-exit-btn',
     'remaining-badge', 'streak-badge', 'sync-status-btn', 'sync-status-text',
     'settings-open-btn', 'progress-track', 'progress-fill', 'toast',
     'setup-view', 'setup-form', 'setup-token-input', 'setup-toggle-token',
@@ -171,7 +227,8 @@ function bindElements() {
     'review-view', 'flashcard', 'card-front', 'card-back',
     'front-level', 'front-due', 'front-word', 'front-pos', 'front-speak-btn',
     'back-word', 'back-pos', 'back-level', 'back-edit-btn', 'back-speak-word-btn',
-    'back-meaning', 'back-example-section', 'back-example', 'back-speak-example-btn',
+    'back-meaning', 'back-example-section', 'back-example', 'back-example-translation',
+    'back-translate-example-btn', 'back-speak-example-btn',
     'back-similar-section', 'back-similar',
     'back-note-section', 'back-note',
     'back-detail-section', 'back-detail',
@@ -194,6 +251,7 @@ function bindElements() {
     'settings-token-input', 'settings-toggle-token',
     'settings-save-token-btn', 'settings-sync-now-btn',
     'settings-demo-btn', 'settings-clear-token-btn',
+    'settings-demo-confirm-banner', 'settings-demo-cancel-btn', 'settings-demo-confirm-btn',
     'setting-accent', 'setting-rate', 'setting-sound', 'setting-animations',
     'settings-reset-intervals-btn', 'intervals-grid',
   ];
@@ -219,6 +277,24 @@ function applyAnimationPreference() {
 
 function getPendingCount() {
   return Object.keys(state.pending).length;
+}
+
+function hideDemoSwitchConfirm() {
+  if (el['settings-demo-confirm-banner']) {
+    el['settings-demo-confirm-banner'].classList.add('hidden');
+  }
+}
+
+function updateDemoBanner(viewId = getActiveViewId()) {
+  const showBanner = getCurrentMode() === 'demo'
+    && viewId !== 'setup-view'
+    && viewId !== 'loading-view';
+  if (el['demo-banner']) {
+    el['demo-banner'].classList.toggle('hidden', !showBanner);
+  }
+  if (el.app) {
+    el.app.dataset.mode = showBanner ? 'demo' : 'github';
+  }
 }
 
 function updateSyncIndicator(overrideState, overrideText) {
@@ -247,19 +323,28 @@ function updateSyncIndicator(overrideState, overrideText) {
 
   state.syncStatus = visualState;
   el['sync-status-btn'].dataset.state = visualState;
+  el['sync-status-btn'].title = state.meta.mode === 'demo' ? '點擊回到我的單字庫' : '點擊立即同步';
   el['sync-status-text'].textContent = text;
+  updateDemoBanner();
   updateSettingsSyncSummary();
 }
 
 function updateSettingsSyncSummary() {
   if (!el['settings-mode-label']) return;
-  el['settings-mode-label'].textContent = state.meta.mode === 'demo'
+  const isDemo = state.meta.mode === 'demo';
+  el['settings-mode-label'].textContent = isDemo
     ? '模式：範例資料（不同步 GitHub）'
     : '模式：GitHub 同步（Evan717717/vocab-data）';
   el['settings-pending-label'].textContent = `待同步筆數：${getPendingCount()} 筆`;
   el['settings-last-sync-label'].textContent = state.meta.lastSyncAt
     ? `上次同步：${new Date(state.meta.lastSyncAt).toLocaleString('zh-TW', { hour12: false })}`
     : '上次同步：尚未同步';
+  if (el['settings-demo-btn']) {
+    el['settings-demo-btn'].textContent = isDemo ? '回到我的單字庫' : '切換範例資料';
+  }
+  if (isDemo) {
+    hideDemoSwitchConfirm();
+  }
 }
 
 function updateBottomNav(viewId) {
@@ -296,6 +381,7 @@ function showView(viewId) {
     }
   }
   updateBottomNav(viewId);
+  updateDemoBanner(viewId);
   if (viewId === 'setup-view') {
     renderTopbar();
   }
@@ -389,9 +475,140 @@ function updateDecisionHints(word) {
   el['forgot-hint'].textContent = `回 Lv.2・${forgotDays} 天後`;
 }
 
+function resetExampleTranslationUI() {
+  state.translationRequestSeq += 1;
+  if (state.translationAbortController) {
+    try {
+      state.translationAbortController.abort();
+    } catch {
+      // ignore
+    }
+    state.translationAbortController = null;
+  }
+  state.translationExpanded = false;
+  state.translationFailed = false;
+  if (el['back-example-translation']) {
+    el['back-example-translation'].innerHTML = '';
+    el['back-example-translation'].classList.add('hidden');
+  }
+  if (el['back-translate-example-btn']) {
+    el['back-translate-example-btn'].textContent = '翻譯';
+    el['back-translate-example-btn'].setAttribute('aria-expanded', 'false');
+    el['back-translate-example-btn'].disabled = false;
+  }
+}
+
+function renderExampleTranslationBox(results, { loading = false } = {}) {
+  const container = el['back-example-translation'];
+  if (!container) return;
+  container.innerHTML = '';
+
+  if (loading) {
+    const p = document.createElement('p');
+    p.className = 'translation-line';
+    p.textContent = '正在翻譯例句…';
+    container.appendChild(p);
+    container.classList.remove('hidden');
+    return;
+  }
+
+  const hasSuccess = Array.isArray(results) && results.some((item) => item.ok);
+  if (hasSuccess) {
+    const meta = document.createElement('div');
+    meta.className = 'translation-meta';
+    const badge = document.createElement('span');
+    badge.className = 'translation-badge';
+    badge.textContent = '機器翻譯';
+    meta.appendChild(badge);
+    container.appendChild(meta);
+  }
+
+  for (const item of (results || [])) {
+    const p = document.createElement('p');
+    if (item.ok) {
+      p.className = 'translation-line';
+      // 一律以純文字顯示翻譯結果，絕不寫入 innerHTML
+      p.textContent = item.text;
+    } else {
+      p.className = 'translation-error';
+      p.textContent = item.message || '翻譯暫時無法使用，請稍後重試';
+    }
+    container.appendChild(p);
+  }
+
+  container.classList.remove('hidden');
+}
+
+async function handleToggleExampleTranslation() {
+  const currentWord = state.dueQueue[0];
+  if (!currentWord || !currentWord.example || !currentWord.example.trim()) {
+    return;
+  }
+
+  // 已展開且不是失敗狀態（或正在查詢中）時，再點一次收起並取消查詢
+  if (state.translationExpanded && !state.translationFailed) {
+    resetExampleTranslationUI();
+    return;
+  }
+
+  // 取消前一次可能尚未結束的翻譯請求
+  if (state.translationAbortController) {
+    try {
+      state.translationAbortController.abort();
+    } catch {
+      // ignore
+    }
+    state.translationAbortController = null;
+  }
+
+  const reqSeq = ++state.translationRequestSeq;
+  const cardId = currentWord.id;
+  const exampleSnapshot = currentWord.example;
+  const controller = new AbortController();
+  state.translationAbortController = controller;
+  state.translationExpanded = true;
+  state.translationFailed = false;
+
+  if (el['back-translate-example-btn']) {
+    el['back-translate-example-btn'].textContent = '翻譯中…';
+    el['back-translate-example-btn'].setAttribute('aria-expanded', 'true');
+  }
+  renderExampleTranslationBox([], { loading: true });
+
+  const outcome = await translateExampleText(exampleSnapshot, {
+    signal: controller.signal,
+    getCached: getCachedExampleTranslation,
+    setCached: saveCachedExampleTranslation,
+  });
+
+  // 查詢途中換卡、翻頁、編輯或使用者收起時，丟棄舊翻譯結果（AC-09）
+  const latestCard = state.dueQueue[0];
+  if (
+    reqSeq !== state.translationRequestSeq
+    || controller.signal.aborted
+    || outcome.aborted
+    || getActiveViewId() !== 'review-view'
+    || !latestCard
+    || latestCard.id !== cardId
+    || latestCard.example !== exampleSnapshot
+  ) {
+    return;
+  }
+
+  state.translationAbortController = null;
+  state.translationFailed = outcome.hasFailure;
+  renderExampleTranslationBox(outcome.results);
+
+  if (el['back-translate-example-btn']) {
+    el['back-translate-example-btn'].textContent = outcome.hasFailure ? '重試翻譯' : '收起翻譯';
+    el['back-translate-example-btn'].setAttribute('aria-expanded', 'true');
+  }
+}
+
 function renderCardContent(word) {
   if (!word) return;
   state.renderedCardId = word.id;
+  resetExampleTranslationUI();
 
   // 正面
   el['front-level'].textContent = `Lv. ${word.level}`;
@@ -444,6 +661,7 @@ function renderCardContent(word) {
 
 function renderCurrentCard(withEnterAnimation = false) {
   stopSpeaking();
+  resetExampleTranslationUI();
   state.isFlipped = false;
   showView(state.dueQueue.length === 0 ? 'done-view' : 'review-view');
   renderTopbar();
@@ -499,6 +717,7 @@ function handleDecision(outcome) {
   if (state.dueQueue.length === 0 || state.isAnimating) return;
   if (Date.now() < state.reviewInputGuardUntil) return;
   stopSpeaking();
+  resetExampleTranslationUI();
 
   const mode = getCurrentMode();
   const todayStr = getEffectiveTodayStr();
@@ -894,6 +1113,7 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
       state.pending = loadPendingChanges('github');
       state.undoGuards = loadUndoGuards();
       state.meta.mode = 'github';
+      saveMeta(state.meta);
       state.words = mergeWords(cached, state.pending);
       updateSyncIndicator('error', '離線快取');
       rebuildQueueFromWords();
@@ -936,6 +1156,72 @@ async function loadDemoSamples() {
     }
     showView('setup-view');
     showToast(err.message || '載入範例資料失敗', 3500);
+  }
+}
+
+async function exitDemoMode() {
+  if (getCurrentMode() !== 'demo') return true;
+  stopSpeaking();
+  resetExampleTranslationUI();
+  hideDemoSwitchConfirm();
+
+  if (getActiveViewId() === 'word-form-view') {
+    if (state.wordFormMode === 'add') {
+      syncAddDraftFromDom();
+    } else {
+      state.editAutofillState = createEmptyAutofillState();
+      state.editingWordId = null;
+      state.editingOriginalSnapshot = null;
+      state.wordFormMode = 'add';
+    }
+    cancelActiveAutofill();
+    hideDiscardBanner();
+    clearWordFormError();
+  }
+
+  const token = getToken();
+  if (!token) {
+    state.meta.mode = 'github';
+    saveMeta(state.meta);
+    state.words = [];
+    state.dueQueue = [];
+    state.sessionTotal = 0;
+    state.sessionReviewed = 0;
+    state.pending = loadPendingChanges('github');
+    state.undoGuards = loadUndoGuards();
+    updateSyncIndicator();
+    showView('setup-view');
+    return true;
+  }
+
+  const previousView = getActiveViewId();
+
+  if (isBrowserOffline()) {
+    const cached = loadCachedWords('github');
+    if (cached && cached.length > 0) {
+      state.pending = loadPendingChanges('github');
+      state.undoGuards = loadUndoGuards();
+      state.meta.mode = 'github';
+      saveMeta(state.meta);
+      state.words = mergeWords(cached, state.pending);
+      updateSyncIndicator('error', '離線快取');
+      rebuildQueueFromWords();
+      showToast('目前離線，已載入本機快取單字庫', 3500);
+      return true;
+    }
+    updateSyncIndicator();
+    showToast('目前離線且沒有本機單字快取，暫時留在範例模式', 4000);
+    return false;
+  }
+
+  try {
+    await loadFromGitHub(token);
+    return true;
+  } catch (err) {
+    showView(previousView);
+    updateSyncIndicator();
+    showToast(`無法連線 GitHub 且沒有本機快取，暫時留在範例模式（${err.message || '連線失敗'}）`, 4200);
+    return false;
   }
 }
 
@@ -1023,6 +1309,7 @@ function resetActiveAutofillState() {
 }
 
 function cancelActiveAutofill() {
+  const hadActiveRequest = Boolean(state.autofillAbortController);
   state.autofillRequestSeq += 1;
   if (state.autofillAbortController) {
     try {
@@ -1035,6 +1322,10 @@ function cancelActiveAutofill() {
   if (el['word-form-autofill-btn']) {
     el['word-form-autofill-btn'].disabled = false;
     el['word-form-autofill-btn'].textContent = '自動填入';
+  }
+  const af = getActiveAutofillState();
+  if (af && (hadActiveRequest || af.statusMessage === '正在查詢字典…')) {
+    setAutofillStatus('', 'info', af);
   }
 }
 
@@ -1348,7 +1639,7 @@ async function handleWordFormAutofill() {
     if (state.wordFormMode === 'add' && (filledFields.length > 0 || finalCandidates.length > 0)) {
       setMoreFieldsExpanded(true);
     }
-    if (state.wordFormMode === 'add' && filledFields.length > 0) {
+    if (state.wordFormMode === 'add') {
       syncAddDraftFromDom();
     }
 
@@ -1435,6 +1726,7 @@ function syncAddDraftFromDom() {
     similar: el['word-form-similar'] ? el['word-form-similar'].value : '',
     note: el['word-form-note'] ? el['word-form-note'].value : '',
     moreExpanded,
+    autofill: serializeAutofillState(state.addAutofillStates[mode]),
   };
   state.addDrafts[mode] = draft;
   state.addDraft = draft;
@@ -1512,6 +1804,7 @@ function openEditView() {
   }
 
   stopSpeaking();
+  resetExampleTranslationUI();
   state.wordFormMode = 'edit';
   state.editingWordId = latest.id;
   state.editingOriginalSnapshot = extractEditableSnapshot(latest);
@@ -1842,12 +2135,14 @@ function openSettings() {
   el['setting-rate'].value = String(state.settings.rate);
   el['setting-sound'].checked = state.settings.sound;
   el['setting-animations'].checked = state.settings.animations;
+  hideDemoSwitchConfirm();
   renderIntervalsSettings();
   updateSettingsSyncSummary();
   el['settings-modal'].classList.remove('hidden');
 }
 
 function closeSettings() {
+  hideDemoSwitchConfirm();
   el['settings-modal'].classList.add('hidden');
 }
 
@@ -1983,6 +2278,13 @@ function bindEvents() {
     if (word && word.example) speakWithButtonFeedback(word.example, el['back-speak-example-btn']);
   });
 
+  if (el['back-translate-example-btn']) {
+    el['back-translate-example-btn'].addEventListener('click', (e) => {
+      e.stopPropagation();
+      handleToggleExampleTranslation();
+    });
+  }
+
   if (el['back-edit-btn']) {
     el['back-edit-btn'].addEventListener('click', (e) => {
       e.stopPropagation();
@@ -2078,8 +2380,19 @@ function bindEvents() {
     }
   });
 
+  // 範例模式固定返回鈕
+  if (el['demo-exit-btn']) {
+    el['demo-exit-btn'].addEventListener('click', () => exitDemoMode());
+  }
+
   // 頂部同步與設定
-  el['sync-status-btn'].addEventListener('click', () => syncNow({ silent: false }));
+  el['sync-status-btn'].addEventListener('click', () => {
+    if (getCurrentMode() === 'demo') {
+      exitDemoMode();
+      return;
+    }
+    syncNow({ silent: false });
+  });
   el['settings-open-btn'].addEventListener('click', openSettings);
   el['settings-close-btn'].addEventListener('click', closeSettings);
   el['settings-modal'].addEventListener('click', (e) => {
@@ -2121,9 +2434,30 @@ function bindEvents() {
   });
 
   el['settings-demo-btn'].addEventListener('click', () => {
+    if (getCurrentMode() === 'demo') {
+      closeSettings();
+      exitDemoMode();
+      return;
+    }
+    if (getToken() && el['settings-demo-confirm-banner']) {
+      el['settings-demo-confirm-banner'].classList.remove('hidden');
+      return;
+    }
     closeSettings();
     loadDemoSamples();
   });
+
+  if (el['settings-demo-cancel-btn']) {
+    el['settings-demo-cancel-btn'].addEventListener('click', () => hideDemoSwitchConfirm());
+  }
+
+  if (el['settings-demo-confirm-btn']) {
+    el['settings-demo-confirm-btn'].addEventListener('click', () => {
+      hideDemoSwitchConfirm();
+      closeSettings();
+      loadDemoSamples();
+    });
+  }
 
   el['settings-clear-token-btn'].addEventListener('click', () => {
     clearToken();
@@ -2253,7 +2587,7 @@ async function init() {
   registerServiceWorker();
 
   const token = getToken();
-  if (state.meta.mode === 'demo') {
+  if (state.meta.mode === 'demo' && !token) {
     await loadDemoSamples();
     return;
   }
