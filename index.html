@@ -211,17 +211,21 @@
         <form id="word-form" class="word-form" novalidate>
           <div class="form-field">
             <label class="field-label" for="word-form-word">單字（必填）</label>
-            <input
-              id="word-form-word"
-              class="text-input"
-              type="text"
-              autocomplete="off"
-              autocapitalize="off"
-              autocorrect="off"
-              spellcheck="false"
-              placeholder="輸入英文單字或片語"
-              required
-            >
+            <div class="word-input-row">
+              <input
+                id="word-form-word"
+                class="text-input"
+                type="text"
+                autocomplete="off"
+                autocapitalize="off"
+                autocorrect="off"
+                spellcheck="false"
+                placeholder="輸入英文單字或片語"
+                required
+              >
+              <button id="word-form-autofill-btn" class="autofill-btn" type="button">自動填入</button>
+            </div>
+            <p id="word-form-autofill-status" class="autofill-status hidden" role="status" aria-live="polite"></p>
           </div>
 
           <div id="word-form-error" class="form-alert hidden" role="alert"></div>
@@ -239,22 +243,38 @@
 
           <div id="word-form-more-fields" class="more-fields hidden">
             <div class="form-field">
-              <span class="field-label">詞性（可複選）</span>
+              <div class="field-label-row">
+                <span class="field-label">詞性（可複選）</span>
+                <span id="word-form-pos-autofill-badge" class="autofill-badge hidden">自動填入，請確認</span>
+              </div>
               <div id="word-form-pos-group" class="pos-selector" role="group" aria-label="詞性"></div>
             </div>
 
             <div class="form-field">
-              <label class="field-label" for="word-form-meaning">解釋</label>
+              <div class="field-label-row">
+                <label class="field-label" for="word-form-meaning">解釋</label>
+                <span id="word-form-meaning-autofill-badge" class="autofill-badge hidden">自動填入，請確認</span>
+              </div>
               <textarea id="word-form-meaning" class="text-area" rows="2" placeholder="中文意思（可換行）"></textarea>
             </div>
 
             <div class="form-field">
-              <label class="field-label" for="word-form-example">例句</label>
+              <div class="field-label-row">
+                <label class="field-label" for="word-form-example">例句</label>
+                <span id="word-form-example-autofill-badge" class="autofill-badge hidden">自動填入，請確認</span>
+              </div>
               <textarea id="word-form-example" class="text-area" rows="3" placeholder="英文例句（多句可換行）"></textarea>
+              <div id="word-form-example-picker" class="example-picker hidden" aria-label="字典例句候選">
+                <div class="example-picker-title">查到的例句（點選填入，不會自動選取）</div>
+                <div id="word-form-example-list" class="example-picker-list"></div>
+              </div>
             </div>
 
             <div class="form-field">
-              <label class="field-label" for="word-form-similar">易混淆單字／相似詞</label>
+              <div class="field-label-row">
+                <label class="field-label" for="word-form-similar">易混淆單字／相似詞</label>
+                <span id="word-form-similar-autofill-badge" class="autofill-badge hidden">自動填入，請確認</span>
+              </div>
               <textarea id="word-form-similar" class="text-area" rows="2" placeholder="例如：subsidy ↔ grant / allowance"></textarea>
             </div>
 
@@ -386,6 +406,25 @@
             <button id="settings-reset-intervals-btn" class="ghost-inline-btn" type="button">重設預設</button>
           </div>
           <div id="intervals-grid" class="intervals-grid"></div>
+        </section>
+
+        <!-- 資料來源、授權與隱私說明 -->
+        <section id="settings-sources-section" class="settings-group settings-sources">
+          <h3 class="settings-heading">字典資料來源與隱私</h3>
+          <p class="sources-note">
+            詞性與中文解釋使用 App 內建字典，查詢時不會送出資料。按自動填入時，會把這個單字送到 FreeDictionaryAPI.com 查例句與相似詞，不附帶 GitHub 權杖或其他欄位。
+          </p>
+          <ul class="sources-list">
+            <li>
+              <a href="https://github.com/skywind3000/ECDICT" target="_blank" rel="noopener noreferrer">ECDICT</a>（MIT 授權，授權全文見 <a href="./dict/LICENSE-ECDICT.txt" target="_blank" rel="noopener noreferrer">LICENSE-ECDICT.txt</a>）
+            </li>
+            <li>
+              <a href="https://en.wiktionary.org/" target="_blank" rel="noopener noreferrer">Wiktionary</a>（<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>）
+            </li>
+            <li>
+              <a href="https://freedictionaryapi.com/" target="_blank" rel="noopener noreferrer">FreeDictionaryAPI.com</a>
+            </li>
+          </ul>
         </section>
       </div>
     </div>
