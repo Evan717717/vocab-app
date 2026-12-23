@@ -209,7 +209,9 @@ export function computeDoneGardenData(words, todayStr) {
     rememberCount,
     forgotCount,
     title: '今天的單字都看完了',
-    summary: `${totalCount} 個字，記得 ${rememberCount} 個，${forgotCount} 個明天再見。`,
+    summary: forgotCount === 0
+      ? `${totalCount} 個字，全部記得。`
+      : `${totalCount} 個字，記得 ${rememberCount} 個，${forgotCount} 個明天再見。`,
     plants: topWords.map((w) => ({
       level: clampPlantLevel(w.level),
       word: w.word || '',

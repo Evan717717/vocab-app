@@ -692,11 +692,19 @@ test('T-007 AC-10: 完成畫面取今日複習最高 5 盆與正確記得／忘�
     appNone.cleanup();
   }
 
-  // 純函式單元驗證
+  // 純函式單元驗證：未複習與全部記得皆不出現「0 個」
   const emptyData = computeDoneGardenData([], '2027-01-10');
   assert.equal(emptyData.title, '今天沒有要複習的字');
   assert.equal(emptyData.plants.length, 1);
   assert.doesNotMatch(emptyData.summary, /0\s*個/);
+
+  const allRememberedData = computeDoneGardenData([
+    makeWord({ id: 'r1', word: 'alpha', level: 4, lastReviewed: '2027-01-10' }),
+    makeWord({ id: 'r2', word: 'beta', level: 6, lastReviewed: '2027-01-10' }),
+    makeWord({ id: 'r3', word: 'gamma', level: 8, lastReviewed: '2027-01-10' }),
+  ], '2027-01-10');
+  assert.equal(allRememberedData.summary, '3 個字，全部記得。');
+  assert.doesNotMatch(allRememberedData.summary, /0\s*個/);
 });
 
 test('T-007 AC-12 & 規格守衛: 無 light-dark()、SVG 類別專屬前綴不外洩、無殘留舊配色、無外部字型圖片、sw.js 快取已更新', () => {
@@ -708,6 +716,11 @@ test('T-007 AC-12 & 規格守衛: 無 light-dark()、SVG 類別專屬前綴不�
   // 無 light-dark()（iOS 相容性要求）
   assert.doesNotMatch(css, /light-dark\s*\(/i, 'styles.css 不可使用 light-dark()');
   assert.doesNotMatch(html, /light-dark\s*\(/i, 'index.html 不可使用 light-dark()');
+
+  // PR #14 審查修正守衛：placeholder 明確設色與 opacity:1、表格儲存格不拆字、焦點框不埋在天空下
+  assert.match(css, /input::placeholder[\s\S]*?opacity:\s*1\s*;/, 'styles.css 應明確設定 ::placeholder 的 opacity: 1');
+  assert.match(css, /\.markdown-body\s+th\s*,\s*\.markdown-body\s+td\s*\{[^}]*overflow-wrap:\s*normal/m, '表格儲存格不可套用 overflow-wrap: anywhere');
+  assert.match(css, /\.flashcard:focus-visible::after/, '卡片焦點框應繪於天空上方');
 
   // 風景 SVG 無內嵌 <style> 或全域 .a~.e，皆使用 plant-sky-* 專屬前綴
   assert.doesNotMatch(skySvg, /<style/i, '風景 SVG 不可內嵌全域 <style>');

@@ -1253,7 +1253,7 @@ test('順手修正 #3: 編輯途中從設定按「立即同步」，儲存後回
     await app.el('remember-btn').click();
     assert.equal(app.el('done-view').classList.contains('hidden'), false);
     assert.equal(app.el('progress-track').getAttribute('aria-valuenow'), '100');
-    assert.equal(app.el('done-summary').textContent, '3 個字，記得 3 個，0 個明天再見。');
+    assert.equal(app.el('done-summary').textContent, '3 個字，全部記得。');
   } finally {
     app.cleanup();
   }
