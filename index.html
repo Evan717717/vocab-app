@@ -105,6 +105,7 @@
                   <span id="front-due" class="due-hint"></span>
                 </div>
                 <h1 id="front-word" class="word-display" lang="en"></h1>
+                <div id="front-sense-count" class="front-sense-count hidden"></div>
                 <div id="front-pos" class="pos-list"></div>
                 <button id="front-speak-btn" class="speak-btn speak-btn-lg" type="button" aria-label="唸出單字">
                   <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -144,29 +145,34 @@
               </div>
 
               <div class="back-scroll">
-                <div class="back-section">
+                <div id="back-sense-nav" class="sense-nav hidden" aria-label="多個意思切換">
+                  <div id="back-sense-label" class="sense-nav-label" tabindex="-1" aria-live="polite"></div>
+                  <div id="back-sense-tabs" class="sense-tabs" role="group" aria-label="選擇意思編號"></div>
+                </div>
+
+                <div class="back-section" id="back-meaning-section">
+                  <div id="back-sense-pos" class="pos-list pos-list-sm hidden"></div>
                   <div class="section-label">解釋</div>
-                  <p id="back-meaning" class="meaning-text"></p>
+                  <div id="back-senses-pending-hint" class="senses-pending-hint hidden">多個意思整理中</div>
+                  <button id="back-sense-reveal-btn" class="sense-reveal-btn hidden" type="button">先看例句猜猜看，再點這裡看意思</button>
+                  <p id="back-meaning" class="meaning-text" tabindex="-1"></p>
                 </div>
 
                 <div id="back-example-section" class="back-section hidden">
-                  <div class="section-header-row">
+                  <div id="back-example-header" class="section-header-row">
                     <span class="section-label">例句</span>
                     <div class="section-header-actions">
                       <button id="back-translate-example-btn" class="speak-pill-btn translate-pill-btn hidden" type="button" aria-expanded="false" aria-controls="back-example-translation">
                         <span>翻譯</span>
                       </button>
-                      <button id="back-speak-example-btn" class="speak-pill-btn" type="button" aria-label="唸出例句">
-                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-                        </svg>
-                        <span>唸例句</span>
-                      </button>
                     </div>
                   </div>
                   <div id="back-example" class="example-text" lang="en"></div>
                   <div id="back-example-translation" class="example-translation hidden" aria-live="polite"></div>
+                </div>
+
+                <div id="back-sense-next-wrap" class="sense-next-wrap hidden">
+                  <button id="back-sense-next-btn" class="sense-next-btn" type="button">看下一個意思</button>
                 </div>
 
                 <div id="back-similar-section" class="back-section hidden">

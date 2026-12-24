@@ -10,6 +10,7 @@
 import { DATA_OWNER, DATA_REPO } from './github.js';
 import { getTodayDateStr } from './scheduler.js';
 import { isSpeechSupported, speakText, stopSpeaking } from './speech.js';
+import { extractExampleSentenceLines } from './word-lookup.js';
 
 export const AUDIO_VOICE = 'af_heart';
 export const AUDIO_MIME_TYPE = 'audio/mpeg';
@@ -25,7 +26,7 @@ export const AUDIO_IDB_VERSION = 1;
 export const AUDIO_PENDING_CLEAR_KEY = 'vocab_app_v1_audio_pending_clear';
 export const AUDIO_PENDING_CLEAR_BEFORE_KEY = 'vocab_app_v1_audio_pending_clear_before';
 
-const MAX_MEMORY_BLOBS = 40;
+const MAX_MEMORY_BLOBS = 64;
 
 // ---------- 純 JS SHA-256（同步計算，確保點按時可於同一手勢內直接觸發播放） ----------
 
@@ -40,7 +41,7 @@ const SHA256_K = new Uint32Array([
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]);
 
-function sha256Hex(str) {
+export function sha256Hex(str) {
   const bytes = new TextEncoder().encode(str);
   const bitLen = bytes.length * 8;
   const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
@@ -1087,9 +1088,10 @@ export function createAudioManager({
   }
 
   /**
-   * 預熱與預先下載目前卡片與接下來 3 張的單字與例句：
-   * 1. 本機預熱（IndexedDB → 記憶體）完全獨立，不受暫停、離線、權杖失效或 2 個下載名額限制。
-   * 2. 只有本機沒有且未標記今日 404 的項目，才進入最多 2 並發的網路下載佇列。
+   * 預熱與預先下載目前卡片與接下來 3 張的單字與每一行例句（T-012 #6, #9）：
+   * 1. 不再讀取整個例句欄的合併錄音，並略過純斜線分隔線。
+   * 2. 本機預熱（IndexedDB → 記憶體）完全獨立，不受暫停、離線、權杖失效或 2 個下載名額限制。
+   * 3. 目前這張卡優先：先完成目前卡片的本機檢查並優先排入網路下載佇列，再依序排入接下來 3 張。
    */
   function prefetchCards(cards, { token = '', mode = 'github', accent = 'en-US' } = {}) {
     if (mode !== 'github' || !token || accent !== 'en-US') {
@@ -1099,54 +1101,77 @@ export function createAudioManager({
 
     const slice = Array.isArray(cards) ? cards.slice(0, PREFETCH_CARD_COUNT) : [];
     const seen = new Set();
-    const hashes = [];
+    const cardHashGroups = [];
 
     for (const card of slice) {
       if (!card) continue;
-      for (const rawText of [card.word, card.example]) {
+      const cardHashes = [];
+      const texts = [card.word, ...extractExampleSentenceLines(card.example)];
+      for (const rawText of texts) {
         const hash = computeAudioHash(rawText);
         if (hash && !seen.has(hash)) {
           seen.add(hash);
-          hashes.push(hash);
+          cardHashes.push(hash);
         }
+      }
+      if (cardHashes.length > 0) {
+        cardHashGroups.push(cardHashes);
       }
     }
 
     pendingQueue = [];
-    if (hashes.length === 0) {
+    if (cardHashGroups.length === 0) {
       return;
     }
 
     const cEpoch = cacheEpoch;
     const pEpoch = prefetchEpoch;
 
-    for (const hash of hashes) {
-      if (memoryBlobs.has(hash)) continue;
-      // 本機預熱與網路下載完全分開：先無條件嘗試從 IndexedDB 讀進記憶體
-      (async () => {
-        try {
-          const cachedBlob = await audioStore.getAudio(hash, nowFn());
-          if (cEpoch !== cacheEpoch || pEpoch !== prefetchEpoch) return;
-          if (cachedBlob) {
-            setMemoryBlob(hash, cachedBlob);
-            return;
-          }
-
-          const todayStr = getToday();
-          if (isNotFoundInMemory(hash, todayStr)) return;
-          const cachedNotFound = await audioStore.isNotFound(hash, todayStr);
-          if (cEpoch !== cacheEpoch || pEpoch !== prefetchEpoch) return;
-          if (cachedNotFound) {
-            memoryNotFound.set(hash, todayStr);
-            return;
-          }
-
-          enqueueNetworkFetch(hash, token);
-        } catch {
-          // ignore
+    // 階段一：本機預熱（IndexedDB → 記憶體）全部立即並行啟動，不受 2 個網路下載上限限制
+    const checkHashLocal = async (hash) => {
+      if (memoryBlobs.has(hash)) return { hash, needFetch: false };
+      try {
+        const cachedBlob = await audioStore.getAudio(hash, nowFn());
+        if (cEpoch !== cacheEpoch || pEpoch !== prefetchEpoch) {
+          return { hash, needFetch: false };
         }
-      })();
-    }
+        if (cachedBlob) {
+          setMemoryBlob(hash, cachedBlob);
+          return { hash, needFetch: false };
+        }
+
+        const todayStr = getToday();
+        if (isNotFoundInMemory(hash, todayStr)) {
+          return { hash, needFetch: false };
+        }
+        const cachedNotFound = await audioStore.isNotFound(hash, todayStr);
+        if (cEpoch !== cacheEpoch || pEpoch !== prefetchEpoch) {
+          return { hash, needFetch: false };
+        }
+        if (cachedNotFound) {
+          memoryNotFound.set(hash, todayStr);
+          return { hash, needFetch: false };
+        }
+        return { hash, needFetch: true };
+      } catch {
+        return { hash, needFetch: false };
+      }
+    };
+
+    const groupCheckPromises = cardHashGroups.map((group) => Promise.all(group.map(checkHashLocal)));
+
+    // 階段二：嚴格依卡片順序排入網路下載佇列，確保目前這張（第 0 組）永遠優先於後續 3 張
+    (async () => {
+      for (const groupPromise of groupCheckPromises) {
+        const results = await groupPromise;
+        if (cEpoch !== cacheEpoch || pEpoch !== prefetchEpoch) return;
+        for (const item of results) {
+          if (item && item.needFetch) {
+            enqueueNetworkFetch(item.hash, token);
+          }
+        }
+      }
+    })();
   }
 
   function handleCorruptAudio(hash, token) {

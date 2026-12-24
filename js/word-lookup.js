@@ -119,6 +119,56 @@ export function splitExampleRawLines(exampleText) {
     .filter(Boolean);
 }
 
+const EXAMPLE_SEPARATOR_LINE_RE = /^[/／]+$/;
+
+/**
+ * 判斷單行例句是否為純斜線分隔線（`/`、`／`，可重複、前後可有空白）。
+ * 行內夾著斜線（如 `and/or`、`1/2`）回傳 false。
+ * @param {string} line
+ * @returns {boolean}
+ */
+export function isExampleSeparatorLine(line) {
+  const trimmed = String(line ?? '').trim();
+  return trimmed.length > 0 && EXAMPLE_SEPARATOR_LINE_RE.test(trimmed);
+}
+
+/**
+ * 將例句文字依分隔線分成多個非空群組（T-012 #1～#3）。
+ * 開頭、結尾或連續的分隔線絕不產生空群組。
+ * @param {string} exampleText
+ * @returns {string[][]}
+ */
+export function groupExampleLines(exampleText) {
+  const rawLines = splitExampleRawLines(exampleText);
+  const groups = [];
+  let current = [];
+
+  for (const line of rawLines) {
+    if (isExampleSeparatorLine(line)) {
+      if (current.length > 0) {
+        groups.push(current);
+        current = [];
+      }
+    } else {
+      current.push(line);
+    }
+  }
+
+  if (current.length > 0) {
+    groups.push(current);
+  }
+  return groups;
+}
+
+/**
+ * 取出所有非分隔線的例句行（保留原本順序）。
+ * @param {string} exampleText
+ * @returns {string[]}
+ */
+export function extractExampleSentenceLines(exampleText) {
+  return groupExampleLines(exampleText).flat();
+}
+
 /**
  * 判斷變化形自身的字典解釋是否含有「獨立意思」（非單純「xxx的過去式／複數」或「pl. ...」）。
  * @param {string} meaning
