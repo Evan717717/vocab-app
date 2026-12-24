@@ -131,6 +131,8 @@ export function createQuizView({
       const node = h('span', `quiz-pot${pot.id === newId ? ' quiz-pot-new' : ''}`);
       node.dataset.bloomed = pot.bloomed ? 'true' : 'false';
       node.innerHTML = renderPlantSvg(pot.bloomed ? BLOOM_LEVEL : SEEDLING_LEVEL, pot.word, { decorative: true });
+      // 小花園很矮：裁掉盆栽圖上方與兩側的留白
+      node.firstElementChild?.setAttribute('viewBox', '40 60 120 212');
       return node;
     }));
   }

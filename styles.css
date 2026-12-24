@@ -3658,7 +3658,7 @@ textarea:focus-visible {
   justify-content: center;
   align-items: flex-end;
   gap: 2px;
-  height: 66px;
+  height: 76px;
   border-radius: 14px;
   background: var(--sky);
   padding: 4px 4px 2px;
