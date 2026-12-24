@@ -162,7 +162,7 @@ Evan 決定搬離 Notion，資料放 GitHub，讓任何 AI 都能直接讀。
 | 資料 | 另一個 Private repo `vocab-data`：`words.json` 一個檔案放全部單字（3,000 筆約 1 MB 上下） |
 | 讀寫方式 | App 開啟時從 GitHub 讀 `words.json`；複習時每按一次先存在手機本機，累積幾張或離開畫面時，合併成一次存檔推回 GitHub |
 | 歷史 | 每次同步就是一筆 Git 紀錄，改錯可以回到任何一天 |
-| 同步衝突 | 每個單字記錄最後修改時間；手機和電腦都改過同一個字時，以較新的為準 |
+| 同步衝突 | 本機第一次修改某字時記錄修改前的基準版本（僅存本機，不寫入 `words.json`）。寫回時以欄位內容比對遠端與基準：若有差異，複習欄位（`level`、`due`、`lastReviewed`）視為一組、其餘內容欄位各自一組逐項合併——只改單邊的保留修改，兩邊都改且不同時以 `updatedAt` 較新者為準（相同時用本機），合併結果的 `updatedAt` 晚於兩邊；無基準（舊紀錄／新增）或遠端與基準完全相同時，沿用整筆 `updatedAt` 較新者為準，復原保護規則不變 |
 | 權限 | 每台裝置存一把只能讀寫 `vocab-data` 的 GitHub 權杖（fine-grained token），不能碰其他 repo |
 
 為什麼程式和資料分兩個 repo：
@@ -194,7 +194,7 @@ GitHub 的限制對個人使用足夠：用個人權杖每小時可以呼叫 5,0
 | `due` | 日期 YYYY-MM-DD 或 null | 下次複習日；等級 1 為 null（不排程） | 錯誤日期 + 該等級累計天數（保留原本到期日） |
 | `lastReviewed` | 日期或 null | 最後一次複習 | 無，匯入時為 null |
 | `legacyErrorDate` | 日期或 null | Notion 原本的錯誤日期，只留存參考 | ❎錯誤日期 |
-| `createdAt` / `updatedAt` | 時間 | 建立與最後修改時間；同步衝突以 `updatedAt` 新的為準 | Notion 匯出沒有建立時間，匯入的字 `createdAt` 為 null |
+| `createdAt` / `updatedAt` | 時間 | 建立與最後修改時間；同步時先依基準做欄位逐組合併，僅同組皆有異動且不同時以 `updatedAt` 較新者為準 | Notion 匯出沒有建立時間，匯入的字 `createdAt` 為 null |
 | `notionId` | 字串 | Notion 頁面代碼，方便追查 | 頁面 URL |
 
 匯入清理規則：

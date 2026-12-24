@@ -15,6 +15,7 @@ import {
 import {
   clearAddDraft,
   clearCachedWords,
+  clearPendingBases,
   clearPendingChanges,
   clearToken,
   getCachedExampleTranslation,
@@ -22,6 +23,7 @@ import {
   loadAddDraft,
   loadCachedWords,
   loadMeta,
+  loadPendingBases,
   loadPendingChanges,
   loadSettings,
   loadUndoGuards,
@@ -29,6 +31,7 @@ import {
   saveCachedExampleTranslation,
   saveCachedWords,
   saveMeta,
+  savePendingBases,
   savePendingChanges,
   saveSettings,
   saveToken,
@@ -83,6 +86,15 @@ import {
   getPictureAssetUrl,
 } from './pictures.js';
 import {
+  REPORT_KINDS,
+  REPORT_MAX_COMMENT_LENGTH,
+  buildMarksFromSelection,
+  buildReportSections,
+  createReportPayload,
+  createReportsManager,
+  extractSeenSnapshot,
+} from './reports.js';
+import {
   clampPlantLevel,
   computeDoneGardenData,
   computeFrontWordFontSizePx,
@@ -102,7 +114,7 @@ const BATCH_SYNC_THRESHOLD = 10;
 const REVIEW_INPUT_GUARD_MS = 400;
 const ADD_SAVE_GUARD_MS = 400;
 const SEARCH_ROW_INPUT_GUARD_MS = 400;
-const ALL_VIEW_IDS = ['setup-view', 'loading-view', 'review-view', 'done-view', 'search-view', 'word-form-view'];
+const ALL_VIEW_IDS = ['setup-view', 'loading-view', 'review-view', 'done-view', 'search-view', 'word-form-view', 'report-view'];
 
 function createEmptyAutofillDraftData() {
   return {
@@ -192,6 +204,7 @@ const state = {
   addSaveGuardUntil: 0,
   searchInputGuardUntil: 0,
   pending: loadPendingChanges(initialMeta.mode),
+  pendingBases: initialMeta.mode === 'github' ? loadPendingBases() : {},
   undoGuards: initialMeta.mode === 'github' ? loadUndoGuards() : {},
   settings: loadSettings(),
   meta: initialMeta,
@@ -282,6 +295,18 @@ const state = {
   todayReturnSnapshot: null,
   renderedBackPicsKey: '',
   pendingPicturesRefresh: false,
+  renderedReportedBadgeKey: '',
+  pendingReportedBadgeRefresh: false,
+  reportWord: null,
+  reportSeen: null,
+  reportSections: [],
+  reportSelectedSegments: new Set(),
+  reportSelectedKinds: new Set(),
+  reportExpandedSections: new Set(),
+  reportComment: '',
+  reportReturnSnapshot: null,
+  reportPendingDiscardAction: null,
+  isSubmittingReport: false,
 };
 
 const SENSE_DOUBLE_CLICK_GUARD_MS = 350;
@@ -292,6 +317,35 @@ const audioManager = createAudioManager();
 const notesManager = createSentenceNotesManager();
 const sensesManager = createSensesManager();
 const picturesManager = createPicturesManager();
+const reportsManager = createReportsManager();
+
+function recordPendingBaseIfFirstChange(wordId, baseWord, mode = getCurrentMode()) {
+  if (mode !== 'github' || !wordId || !baseWord) return;
+  if (Object.prototype.hasOwnProperty.call(state.pending, wordId)) return;
+  if (Object.prototype.hasOwnProperty.call(state.pendingBases, wordId)) return;
+  try {
+    state.pendingBases[wordId] = JSON.parse(JSON.stringify(baseWord));
+    savePendingBases(state.pendingBases);
+  } catch {
+    // ignore
+  }
+}
+
+async function syncReportsAfterMainSync(token, expectedEpoch = state.tokenEpoch) {
+  if (!token || getCurrentMode() !== 'github' || expectedEpoch !== state.tokenEpoch) return;
+  if (state.isSyncing) return;
+  try {
+    await reportsManager.flushPendingReports(token);
+    if (expectedEpoch !== state.tokenEpoch || getCurrentMode() !== 'github') return;
+    const listRes = await reportsManager.refreshOpenReportsList(token);
+    if (expectedEpoch !== state.tokenEpoch || getCurrentMode() !== 'github') return;
+    if (listRes && listRes.changed) {
+      refreshCurrentCardReportedBadge();
+    }
+  } catch {
+    // 永不讓回報同步影響主流程
+  }
+}
 
 function refreshSensesInBackground(token) {
   if (getCurrentMode() !== 'github') return;
@@ -448,7 +502,8 @@ function bindElements() {
     'review-view', 'flashcard', 'card-front', 'card-back',
     'front-sky', 'front-plant', 'back-plant-stage', 'back-sky', 'back-plant', 'back-pics',
     'front-level', 'front-due', 'front-word', 'front-sense-count', 'front-pos', 'front-speak-btn',
-    'back-word', 'back-pos', 'back-level', 'back-edit-btn', 'back-speak-word-btn',
+    'back-word', 'back-pos', 'back-level', 'back-report-btn', 'back-edit-btn', 'back-speak-word-btn',
+    'back-reported-badge',
     'back-sense-nav', 'back-sense-label', 'back-sense-tabs', 'back-sense-pos',
     'back-senses-pending-hint', 'back-sense-reveal-btn',
     'back-meaning', 'back-example-section', 'back-example-header', 'back-example', 'back-example-translation',
@@ -476,6 +531,10 @@ function bindElements() {
     'word-form-reset-section', 'word-form-reset-btn',
     'word-form-reset-banner', 'word-form-reset-text',
     'word-form-reset-cancel-btn', 'word-form-reset-confirm-btn',
+    'report-view', 'report-title', 'report-cancel-btn',
+    'report-discard-banner', 'report-discard-stay-btn', 'report-discard-confirm-btn',
+    'report-scroll', 'report-sections', 'report-kinds-group',
+    'report-comment', 'report-comment-count', 'report-submit-btn',
     'bottom-nav', 'nav-today-btn', 'nav-search-btn', 'nav-add-btn',
     'settings-modal', 'settings-close-btn',
     'settings-mode-label', 'settings-pending-label', 'settings-last-sync-label',
@@ -2259,6 +2318,45 @@ function refreshCurrentCardPictures() {
   renderCardPictures(currentWord, { force: true });
 }
 
+function renderCardReportedBadge(word, { force = false } = {}) {
+  const badgeEl = el['back-reported-badge'];
+  if (!badgeEl) return;
+  const isReported = Boolean(
+    getCurrentMode() === 'github'
+    && word
+    && word.id
+    && reportsManager.hasOpenReport(word.id),
+  );
+  const nextKey = `${word?.id || ''}|${isReported ? '1' : '0'}`;
+  if (!force && nextKey === state.renderedReportedBadgeKey) {
+    return;
+  }
+  state.renderedReportedBadgeKey = nextKey;
+  badgeEl.classList.toggle('hidden', !isReported);
+}
+
+function refreshCurrentCardReportedBadge() {
+  if (getCurrentMode() !== 'github' || state.dueQueue.length === 0) return;
+  const currentWord = state.dueQueue[0];
+  if (!currentWord || state.renderedCardId !== currentWord.id) return;
+
+  const isReported = reportsManager.hasOpenReport(currentWord.id);
+  const nextKey = `${currentWord.id}|${isReported ? '1' : '0'}`;
+  if (nextKey === state.renderedReportedBadgeKey) {
+    state.pendingReportedBadgeRefresh = false;
+    return;
+  }
+
+  // T-014 #20：標示變動不可讓正在點的按鈕移動；正在看背面時延後至換卡或重新翻面套用
+  if (state.isFlipped) {
+    state.pendingReportedBadgeRefresh = true;
+    return;
+  }
+
+  state.pendingReportedBadgeRefresh = false;
+  renderCardReportedBadge(currentWord, { force: true });
+}
+
 function renderDoneView() {
   const todayStr = getEffectiveTodayStr();
   const data = computeDoneGardenData(state.words, todayStr);
@@ -2701,10 +2799,12 @@ function renderCardContent(word, { grow = false, preserveSenseState = null } = {
   closeWordLookupPanel({ stopAudio: true });
   resetExampleTranslationUI();
 
-  // 植物、記憶小圖與單字字級
+  // 植物、記憶小圖、已回報標示與單字字級
   renderCardPlant(word, { grow });
   state.pendingPicturesRefresh = false;
   renderCardPictures(word, { force: true });
+  state.pendingReportedBadgeRefresh = false;
+  renderCardReportedBadge(word, { force: true });
   if (el.flashcard && typeof el.flashcard.style?.setProperty === 'function') {
     el.flashcard.style.setProperty('--word-fs', `${computeFrontWordFontSizePx(word.word)}px`);
   }
@@ -2779,6 +2879,8 @@ function renderCurrentCard(withEnterAnimation = false) {
     state.renderedCardId = null;
     state.renderedBackPicsKey = '';
     state.pendingPicturesRefresh = false;
+    state.renderedReportedBadgeKey = '';
+    state.pendingReportedBadgeRefresh = false;
     resetSenseSessionState(null);
     renderDoneView();
     return;
@@ -2815,6 +2917,10 @@ function flipCard() {
   if (state.isFlipped && state.pendingPicturesRefresh && state.dueQueue[0]) {
     state.pendingPicturesRefresh = false;
     renderCardPictures(state.dueQueue[0], { force: true });
+  }
+  if (state.isFlipped && state.pendingReportedBadgeRefresh && state.dueQueue[0]) {
+    state.pendingReportedBadgeRefresh = false;
+    renderCardReportedBadge(state.dueQueue[0], { force: true });
   }
   el['card-front'].classList.toggle('hidden', state.isFlipped);
   el['card-back'].classList.toggle('hidden', !state.isFlipped);
@@ -2867,6 +2973,7 @@ function handleDecision(outcome) {
   });
 
   // 立即更新記憶體與本機儲存（AC-04 保證關閉重開不遺失）
+  recordPendingBaseIfFirstChange(currentWord.id, currentWord, mode);
   applyWordUpdateInMemory(updatedWord);
   state.pending[updatedWord.id] = updatedWord;
   if (mode === 'github' && Object.prototype.hasOwnProperty.call(state.undoGuards, updatedWord.id)) {
@@ -2966,7 +3073,12 @@ function handleUndo() {
 
   let restoredWord = baseRestored;
   if (mode === 'github') {
-    // GitHub 模式的復原一律帶新 updatedAt 放進待同步佇列並保留復原保護，不猜測遠端狀態
+    // GitHub 模式的復原一律帶新 updatedAt 放進待同步佇列並保留復原保護，不猜測遠端狀態；
+    // 復原操作沿用既有規則（T-014 #23），不套用舊基準避免被進行中／已送達的同筆複習蓋回
+    if (Object.prototype.hasOwnProperty.call(state.pendingBases, prev.id)) {
+      delete state.pendingBases[prev.id];
+      savePendingBases(state.pendingBases);
+    }
     restoredWord = {
       ...baseRestored,
       updatedAt: createNewerIso(reviewedUpdatedAt),
@@ -3053,7 +3165,7 @@ function refreshDueQueueAfterSync() {
     || fromSearchEditSync
   );
 
-  if (activeView === 'word-form-view' || activeView === 'search-view') {
+  if (activeView === 'word-form-view' || activeView === 'search-view' || activeView === 'report-view') {
     state.dueQueue = preserveOrder
       ? mergeDueQueuePreservingOrder(state.dueQueue, state.words, state.todayStr)
       : getDueWords(state.words, state.todayStr);
@@ -3148,8 +3260,18 @@ async function syncNow({ silent = false, queueIfBusy = false } = {}) {
   const syncTokenEpoch = state.tokenEpoch;
   updateSyncIndicator('syncing', '同步中…');
 
+  // 確保不會與正在進行的回報 PUT 同時寫入 GitHub（T-014 #14）
+  await reportsManager.waitForIdle();
+  if (syncTokenEpoch !== state.tokenEpoch || !getToken() || getCurrentMode() !== 'github') {
+    state.isSyncing = false;
+    state.syncQueued = false;
+    updateSyncIndicator();
+    return false;
+  }
+
   // 一律從 GitHub 專屬儲存讀取快照，確保不會混入其他模式資料
   const pendingSnapshot = { ...loadPendingChanges('github') };
+  const pendingBasesSnapshot = { ...loadPendingBases() };
   const undoGuardsSnapshot = { ...loadUndoGuards() };
 
   try {
@@ -3158,10 +3280,14 @@ async function syncNow({ silent = false, queueIfBusy = false } = {}) {
       syncedIds,
       skippedUndoIds = [],
       conflictedUndoWords = [],
-    } = await syncPendingToGitHub(token, pendingSnapshot, { undoGuards: undoGuardsSnapshot });
+    } = await syncPendingToGitHub(token, pendingSnapshot, {
+      undoGuards: undoGuardsSnapshot,
+      pendingBases: pendingBasesSnapshot,
+    });
 
     // 完成時只讀寫 GitHub 專屬儲存，保留同步期間新增的真實複習結果
     const latestGithubPending = loadPendingChanges('github');
+    const latestGithubPendingBases = loadPendingBases();
     const latestGithubUndoGuards = loadUndoGuards();
     for (const id of [...syncedIds, ...skippedUndoIds]) {
       if (
@@ -3170,13 +3296,15 @@ async function syncNow({ silent = false, queueIfBusy = false } = {}) {
         && latestGithubPending[id].updatedAt === pendingSnapshot[id].updatedAt
       ) {
         delete latestGithubPending[id];
+        delete latestGithubPendingBases[id];
         delete latestGithubUndoGuards[id];
       }
     }
     savePendingChanges(latestGithubPending, 'github');
+    savePendingBases(latestGithubPendingBases);
     saveUndoGuards(latestGithubUndoGuards);
 
-    const updatedGithubWords = mergeWords(mergedWords, latestGithubPending);
+    const updatedGithubWords = mergeWords(mergedWords, latestGithubPending, latestGithubPendingBases);
     saveCachedWords(updatedGithubWords, 'github');
 
     state.meta.lastSyncAt = new Date().toISOString();
@@ -3202,6 +3330,7 @@ async function syncNow({ silent = false, queueIfBusy = false } = {}) {
     }
 
     state.pending = latestGithubPending;
+    state.pendingBases = latestGithubPendingBases;
     state.undoGuards = latestGithubUndoGuards;
     state.words = updatedGithubWords;
     state.wordsVersion += 1;
@@ -3232,6 +3361,9 @@ async function syncNow({ silent = false, queueIfBusy = false } = {}) {
         return syncNow({ silent: true, queueIfBusy: true });
       }
     }
+
+    // words.json 同步完成後，依序補送待送回報並更新已回報清單（不影響主同步結果）
+    syncReportsAfterMainSync(token, syncTokenEpoch);
     return true;
   } catch (err) {
     state.isSyncing = false;
@@ -3280,10 +3412,11 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
     if (hasPending && cached && cached.length > 0) {
       state.activeModeLoad = null;
       state.pending = pendingSnapshot;
+      state.pendingBases = loadPendingBases();
       state.undoGuards = loadUndoGuards();
       state.meta.mode = 'github';
       saveMeta(state.meta);
-      state.words = mergeWords(cached, state.pending);
+      state.words = mergeWords(cached, state.pending, state.pendingBases);
       state.wordsVersion += 1;
       state.lastLoadFailed = false;
       updateSyncIndicator();
@@ -3306,18 +3439,24 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
 
   let acquiredSyncLock = false;
   try {
-    // 一律讀取 GitHub 專屬的待同步佇列與復原保護，避免混入範例模式資料
+    // 一律讀取 GitHub 專屬的待同步佇列、基準與復原保護，避免混入範例模式資料
     const pendingSnapshot = { ...loadPendingChanges('github') };
+    const pendingBasesSnapshot = { ...loadPendingBases() };
     const undoGuardsSnapshot = { ...loadUndoGuards() };
     const hasPending = Object.keys(pendingSnapshot).length > 0;
     let words;
     let conflictedUndoWords = [];
 
     if (hasPending && !state.isSyncing) {
+      await reportsManager.waitForIdle();
       state.isSyncing = true;
       acquiredSyncLock = true;
-      const result = await syncPendingToGitHub(token, pendingSnapshot, { undoGuards: undoGuardsSnapshot });
+      const result = await syncPendingToGitHub(token, pendingSnapshot, {
+        undoGuards: undoGuardsSnapshot,
+        pendingBases: pendingBasesSnapshot,
+      });
       const latestGithubPending = loadPendingChanges('github');
+      const latestGithubPendingBases = loadPendingBases();
       const latestGithubUndoGuards = loadUndoGuards();
       const resolvedIds = [...(result.syncedIds || []), ...(result.skippedUndoIds || [])];
       for (const id of resolvedIds) {
@@ -3327,16 +3466,18 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
           && latestGithubPending[id].updatedAt === pendingSnapshot[id].updatedAt
         ) {
           delete latestGithubPending[id];
+          delete latestGithubPendingBases[id];
           delete latestGithubUndoGuards[id];
         }
       }
       savePendingChanges(latestGithubPending, 'github');
+      savePendingBases(latestGithubPendingBases);
       saveUndoGuards(latestGithubUndoGuards);
-      words = mergeWords(result.words, latestGithubPending);
+      words = mergeWords(result.words, latestGithubPending, latestGithubPendingBases);
       conflictedUndoWords = result.conflictedUndoWords || [];
     } else {
       const result = await fetchWordsFromGitHub(token);
-      words = mergeWords(result.words, loadPendingChanges('github'));
+      words = mergeWords(result.words, loadPendingChanges('github'), loadPendingBases());
     }
 
     const releasedSyncLock = acquiredSyncLock;
@@ -3357,9 +3498,11 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
     state.meta.lastSyncAt = new Date().toISOString();
     saveMeta(state.meta);
 
+    let droppedReports = 0;
     if (commitTokenOnSuccess) {
       const prevToken = getToken();
       if (prevToken && prevToken !== token) {
+        droppedReports = reportsManager.clearAllForTokenChange();
         await Promise.all([
           notesManager.clearCache().catch(() => {}),
           sensesManager.clearCache().catch(() => {}),
@@ -3370,11 +3513,14 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
         }
         state.renderedBackPicsKey = '';
         state.pendingPicturesRefresh = false;
+        state.renderedReportedBadgeKey = '';
+        state.pendingReportedBadgeRefresh = false;
         resetSenseSessionState(null);
       }
       saveToken(token);
     }
     state.pending = loadPendingChanges('github');
+    state.pendingBases = loadPendingBases();
     state.undoGuards = loadUndoGuards();
     state.words = words;
     state.wordsVersion += 1;
@@ -3387,12 +3533,14 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
     refreshNotesManifestAndPrefetch(token);
     refreshSensesInBackground(token);
     refreshPicturesInBackground(token);
+    syncReportsAfterMainSync(token, loadTokenEpoch);
 
     if (conflictedUndoWords.length > 0) {
       const names = conflictedUndoWords.map((c) => `「${c.word}」`).join('、');
       showToast(`${names}已被其他裝置更新，未覆蓋遠端資料`, 4200);
     } else if (isInitialSetup) {
-      showToast(`連線成功，已載入 ${words.length} 筆單字`);
+      const extra = droppedReports > 0 ? `（已放棄 ${droppedReports} 則舊權杖未送出的回報）` : '';
+      showToast(`連線成功，已載入 ${words.length} 筆單字${extra}`);
     }
     return true;
   } catch (err) {
@@ -3411,10 +3559,11 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
     if (!isInitialSetup && cached && cached.length > 0) {
       // 離線或暫時失敗時，仍可用本機快取 + 待同步資料繼續複習
       state.pending = loadPendingChanges('github');
+      state.pendingBases = loadPendingBases();
       state.undoGuards = loadUndoGuards();
       state.meta.mode = 'github';
       saveMeta(state.meta);
-      state.words = mergeWords(cached, state.pending);
+      state.words = mergeWords(cached, state.pending, state.pendingBases);
       state.wordsVersion += 1;
       state.lastLoadFailed = false;
       updateSyncIndicator('error', '離線快取');
@@ -3459,16 +3608,22 @@ async function saveTokenFromSettings(token) {
   let acquiredSyncLock = false;
   try {
     const pendingSnapshot = { ...loadPendingChanges('github') };
+    const pendingBasesSnapshot = { ...loadPendingBases() };
     const undoGuardsSnapshot = { ...loadUndoGuards() };
     const hasPending = Object.keys(pendingSnapshot).length > 0;
     let words;
     let conflictedUndoWords = [];
 
     if (hasPending && !state.isSyncing) {
+      await reportsManager.waitForIdle();
       state.isSyncing = true;
       acquiredSyncLock = true;
-      const result = await syncPendingToGitHub(token, pendingSnapshot, { undoGuards: undoGuardsSnapshot });
+      const result = await syncPendingToGitHub(token, pendingSnapshot, {
+        undoGuards: undoGuardsSnapshot,
+        pendingBases: pendingBasesSnapshot,
+      });
       const latestGithubPending = loadPendingChanges('github');
+      const latestGithubPendingBases = loadPendingBases();
       const latestGithubUndoGuards = loadUndoGuards();
       const resolvedIds = [...(result.syncedIds || []), ...(result.skippedUndoIds || [])];
       for (const id of resolvedIds) {
@@ -3478,16 +3633,18 @@ async function saveTokenFromSettings(token) {
           && latestGithubPending[id].updatedAt === pendingSnapshot[id].updatedAt
         ) {
           delete latestGithubPending[id];
+          delete latestGithubPendingBases[id];
           delete latestGithubUndoGuards[id];
         }
       }
       savePendingChanges(latestGithubPending, 'github');
+      savePendingBases(latestGithubPendingBases);
       saveUndoGuards(latestGithubUndoGuards);
-      words = mergeWords(result.words, latestGithubPending);
+      words = mergeWords(result.words, latestGithubPending, latestGithubPendingBases);
       conflictedUndoWords = result.conflictedUndoWords || [];
     } else {
       const result = await fetchWordsFromGitHub(token);
-      words = mergeWords(result.words, loadPendingChanges('github'));
+      words = mergeWords(result.words, loadPendingChanges('github'), loadPendingBases());
     }
 
     const releasedSyncLock = acquiredSyncLock;
@@ -3507,7 +3664,9 @@ async function saveTokenFromSettings(token) {
     // 驗證成功：接管並使較早的讀取作廢
     const prevToken = getToken();
     const tokenChanged = Boolean(prevToken && prevToken !== token);
+    let droppedReports = 0;
     if (tokenChanged) {
+      droppedReports = reportsManager.clearAllForTokenChange();
       await Promise.all([
         notesManager.clearCache().catch(() => {}),
         sensesManager.clearCache().catch(() => {}),
@@ -3518,6 +3677,8 @@ async function saveTokenFromSettings(token) {
       }
       state.renderedBackPicsKey = '';
       state.pendingPicturesRefresh = false;
+      state.renderedReportedBadgeKey = '';
+      state.pendingReportedBadgeRefresh = false;
       resetSenseSessionState(null);
     }
     modeLoadSeq += 1;
@@ -3531,6 +3692,7 @@ async function saveTokenFromSettings(token) {
     saveMeta(state.meta);
 
     state.pending = loadPendingChanges('github');
+    state.pendingBases = loadPendingBases();
     state.undoGuards = loadUndoGuards();
     state.words = words;
     state.wordsVersion += 1;
@@ -3542,12 +3704,14 @@ async function saveTokenFromSettings(token) {
     refreshNotesManifestAndPrefetch(token);
     refreshSensesInBackground(token);
     refreshPicturesInBackground(token);
+    syncReportsAfterMainSync(token, saveTokenEpoch);
 
     if (conflictedUndoWords.length > 0) {
       const names = conflictedUndoWords.map((c) => `「${c.word}」`).join('、');
       showToast(`${names}已被其他裝置更新，未覆蓋遠端資料`, 4200);
     } else {
-      showToast(`連線成功，已載入 ${words.length} 筆單字`);
+      const extra = droppedReports > 0 ? `（已放棄 ${droppedReports} 則舊權杖未送出的回報）` : '';
+      showToast(`連線成功，已載入 ${words.length} 筆單字${extra}`);
     }
     return true;
   } catch (err) {
@@ -4756,6 +4920,13 @@ function openSearchView() {
     showDiscardBanner('search');
     return;
   }
+  if (activeView === 'report-view') {
+    if (isReportDirty()) {
+      showReportDiscardBanner('search');
+      return;
+    }
+    clearReportSessionState();
+  }
   captureTodayReturnSnapshotIfOnReview();
   if (activeView === 'word-form-view' && state.wordFormMode === 'add') {
     syncAddDraftFromDom();
@@ -4811,6 +4982,13 @@ function openAddView() {
   if (activeView === 'word-form-view' && isWordFormSessionDirty()) {
     showDiscardBanner('add');
     return;
+  }
+  if (activeView === 'report-view') {
+    if (isReportDirty()) {
+      showReportDiscardBanner('add');
+      return;
+    }
+    clearReportSessionState();
   }
   captureTodayReturnSnapshotIfOnReview();
   stopAllAudio();
@@ -4947,6 +5125,7 @@ function handleWordFormResetConfirm() {
       return;
     }
 
+    recordPendingBaseIfFirstChange(latestWord.id, latestWord, mode);
     state.pending = nextPending;
     applyWordUpdateInMemory(resetWord);
     saveCachedWords(state.words, mode);
@@ -5161,6 +5340,10 @@ function returnFromEdit() {
 function navigateToTodayView() {
   saveSearchScrollPosition();
   const activeView = getActiveViewId();
+  if (activeView === 'report-view') {
+    returnToCardBackFromReport({ focusReportBtn: true });
+    return;
+  }
   const wasEdit = activeView === 'word-form-view' && state.wordFormMode === 'edit';
   const wasQuickAdd = activeView === 'word-form-view' && state.wordFormMode === 'quick-add';
   if (activeView === 'word-form-view' && state.wordFormMode === 'add') {
@@ -5192,6 +5375,10 @@ function openTodayView() {
   }
   if (activeView === 'word-form-view' && isWordFormSessionDirty()) {
     showDiscardBanner('today');
+    return;
+  }
+  if (activeView === 'report-view' && isReportDirty()) {
+    showReportDiscardBanner('today');
     return;
   }
   navigateToTodayView();
@@ -5352,6 +5539,7 @@ function handleWordFormSubmit(e) {
       return;
     }
 
+    recordPendingBaseIfFirstChange(latestWord.id, latestWord, mode);
     state.pending = nextPending;
     applyWordUpdateInMemory(editedWord);
     state.dueQueue = state.dueQueue.map((w) => (w.id === editedWord.id ? editedWord : w));
@@ -5547,6 +5735,439 @@ function bindSwipeGestures() {
   });
 }
 
+// ---------- T-014：卡片問題回報頁 ----------
+
+function isReportDirty() {
+  return (
+    state.reportSelectedSegments.size > 0
+    || state.reportSelectedKinds.size > 0
+    || state.reportComment.trim().length > 0
+  );
+}
+
+function hideReportDiscardBanner() {
+  state.reportPendingDiscardAction = null;
+  if (el['report-discard-banner']) {
+    el['report-discard-banner'].classList.add('hidden');
+  }
+}
+
+function showReportDiscardBanner(action) {
+  state.reportPendingDiscardAction = action;
+  if (el['report-discard-banner']) {
+    el['report-discard-banner'].classList.remove('hidden');
+    el['report-discard-stay-btn']?.focus?.();
+  }
+}
+
+function clearReportSessionState() {
+  state.reportWord = null;
+  state.reportSeen = null;
+  state.reportSections = [];
+  state.reportSelectedSegments = new Set();
+  state.reportSelectedKinds = new Set();
+  state.reportExpandedSections = new Set();
+  state.reportComment = '';
+  state.reportReturnSnapshot = null;
+  state.reportPendingDiscardAction = null;
+  state.isSubmittingReport = false;
+  hideReportDiscardBanner();
+}
+
+function updateReportSubmitButton() {
+  const btn = el['report-submit-btn'];
+  if (!btn) return;
+  const count = state.reportSelectedSegments.size;
+  const canSubmit = !state.isSubmittingReport && isReportDirty();
+  btn.disabled = !canSubmit;
+  btn.textContent = count > 0 ? `送出回報（圈了 ${count} 處）` : '送出回報';
+}
+
+function updateReportSectionActionButton(section, actionBtn) {
+  if (!section || !actionBtn) return;
+  const ids = section.segmentIds || [];
+  const allSelected = ids.length > 0 && ids.every((id) => state.reportSelectedSegments.has(id));
+  actionBtn.setAttribute('aria-pressed', allSelected ? 'true' : 'false');
+  actionBtn.textContent = allSelected ? '取消整段' : '整段';
+}
+
+function renderReportSectionsDom() {
+  const container = el['report-sections'];
+  if (!container) return;
+  container.innerHTML = '';
+
+  for (const sec of state.reportSections) {
+    const block = document.createElement('div');
+    block.className = 'report-block';
+    block.dataset.reportSection = sec.id;
+    block.dataset.reportField = sec.field;
+
+    const header = document.createElement('div');
+    header.className = 'report-section-header';
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'report-section-title';
+    titleEl.textContent = sec.title;
+    header.appendChild(titleEl);
+
+    const isCollapsed = Boolean(sec.collapsedByDefault && !state.reportExpandedSections.has(sec.id));
+
+    if (isCollapsed) {
+      const expandBtn = document.createElement('button');
+      expandBtn.type = 'button';
+      expandBtn.className = 'report-section-action-btn';
+      expandBtn.textContent = '顯示';
+      expandBtn.setAttribute('aria-expanded', 'false');
+      expandBtn.addEventListener('click', () => {
+        state.reportExpandedSections.add(sec.id);
+        renderReportSectionsDom();
+      });
+      header.appendChild(expandBtn);
+      block.appendChild(header);
+
+      if (sec.collapseHint) {
+        const hint = document.createElement('p');
+        hint.className = 'report-collapse-hint';
+        hint.textContent = sec.collapseHint;
+        block.appendChild(hint);
+      }
+      container.appendChild(block);
+      continue;
+    }
+
+    const selectAllBtn = document.createElement('button');
+    selectAllBtn.type = 'button';
+    selectAllBtn.className = 'report-section-action-btn';
+    updateReportSectionActionButton(sec, selectAllBtn);
+    header.appendChild(selectAllBtn);
+    block.appendChild(header);
+
+    const segBtnMap = new Map();
+
+    const syncSectionButtons = () => {
+      for (const [id, btn] of segBtnMap.entries()) {
+        const pressed = state.reportSelectedSegments.has(id);
+        btn.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+        if (sec.kind === 'pictures') {
+          const markEl = btn.querySelector?.('.report-pic-mark');
+          if (markEl) markEl.textContent = pressed ? '✓ 已圈選' : '點選';
+        }
+      }
+      updateReportSectionActionButton(sec, selectAllBtn);
+      updateReportSubmitButton();
+    };
+
+    const toggleSegment = (segId) => {
+      hideReportDiscardBanner();
+      if (state.reportSelectedSegments.has(segId)) {
+        state.reportSelectedSegments.delete(segId);
+      } else {
+        state.reportSelectedSegments.add(segId);
+      }
+      syncSectionButtons();
+    };
+
+    selectAllBtn.addEventListener('click', () => {
+      hideReportDiscardBanner();
+      const ids = sec.segmentIds || [];
+      const allSelected = ids.length > 0 && ids.every((id) => state.reportSelectedSegments.has(id));
+      for (const id of ids) {
+        if (allSelected) {
+          state.reportSelectedSegments.delete(id);
+        } else {
+          state.reportSelectedSegments.add(id);
+        }
+      }
+      syncSectionButtons();
+    });
+
+    if (sec.kind === 'text') {
+      const linesWrap = document.createElement('div');
+      linesWrap.className = 'report-lines';
+      if (sec.lang) linesWrap.setAttribute('lang', sec.lang);
+
+      for (const lineObj of sec.lines || []) {
+        if (!lineObj.tokens || lineObj.tokens.length === 0) continue;
+        const lineDiv = document.createElement('div');
+        lineDiv.className = 'report-line';
+        for (const tok of lineObj.tokens) {
+          if (tok.type === 'seg') {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'report-seg-btn';
+            btn.textContent = tok.text;
+            btn.dataset.segId = tok.id;
+            btn.setAttribute('aria-pressed', state.reportSelectedSegments.has(tok.id) ? 'true' : 'false');
+            btn.addEventListener('click', () => toggleSegment(tok.id));
+            segBtnMap.set(tok.id, btn);
+            lineDiv.appendChild(btn);
+          } else {
+            const span = document.createElement('span');
+            span.className = 'report-sep';
+            span.textContent = tok.text;
+            lineDiv.appendChild(span);
+          }
+        }
+        linesWrap.appendChild(lineDiv);
+      }
+      block.appendChild(linesWrap);
+    } else if (sec.kind === 'chips') {
+      const wrap = document.createElement('div');
+      wrap.className = 'report-chips-wrap';
+      for (const item of sec.items || []) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'report-seg-btn';
+        btn.textContent = item.label;
+        btn.dataset.segId = item.id;
+        btn.setAttribute('aria-pressed', state.reportSelectedSegments.has(item.id) ? 'true' : 'false');
+        btn.addEventListener('click', () => toggleSegment(item.id));
+        segBtnMap.set(item.id, btn);
+        wrap.appendChild(btn);
+      }
+      block.appendChild(wrap);
+    } else if (sec.kind === 'pictures') {
+      const wrap = document.createElement('div');
+      wrap.className = 'report-pics-wrap';
+      for (const item of sec.items || []) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'report-pic-btn';
+        btn.dataset.segId = item.id;
+        btn.setAttribute('aria-label', item.label);
+        const pressed = state.reportSelectedSegments.has(item.id);
+        btn.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+
+        const url = getPictureAssetUrl(item.text);
+        if (url) {
+          const img = document.createElement('img');
+          img.className = 'report-pic-img';
+          img.setAttribute('alt', '');
+          img.setAttribute('draggable', 'false');
+          img.setAttribute('src', url);
+          img.src = url;
+          btn.appendChild(img);
+        }
+
+        const mark = document.createElement('span');
+        mark.className = 'report-pic-mark';
+        mark.textContent = pressed ? '✓ 已圈選' : '點選';
+        btn.appendChild(mark);
+
+        btn.addEventListener('click', () => toggleSegment(item.id));
+        segBtnMap.set(item.id, btn);
+        wrap.appendChild(btn);
+      }
+      block.appendChild(wrap);
+    } else if (sec.kind === 'notes') {
+      const list = document.createElement('div');
+      list.className = 'report-notes-list';
+      for (const item of sec.items || []) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'report-note-btn';
+        btn.dataset.segId = item.id;
+        btn.setAttribute('aria-pressed', state.reportSelectedSegments.has(item.id) ? 'true' : 'false');
+
+        if (item.badge) {
+          const badge = document.createElement('span');
+          badge.className = 'report-note-badge';
+          badge.textContent = item.badge;
+          btn.appendChild(badge);
+        }
+        const textSpan = document.createElement('span');
+        textSpan.textContent = item.label;
+        btn.appendChild(textSpan);
+
+        btn.addEventListener('click', () => toggleSegment(item.id));
+        segBtnMap.set(item.id, btn);
+        list.appendChild(btn);
+      }
+      block.appendChild(list);
+    }
+
+    container.appendChild(block);
+  }
+}
+
+function renderReportKindsDom() {
+  const group = el['report-kinds-group'];
+  if (!group) return;
+  group.innerHTML = '';
+
+  for (const kind of REPORT_KINDS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'report-kind-chip';
+    btn.dataset.kindId = kind.id;
+    btn.textContent = kind.label;
+    btn.setAttribute('aria-pressed', state.reportSelectedKinds.has(kind.id) ? 'true' : 'false');
+    btn.addEventListener('click', () => {
+      hideReportDiscardBanner();
+      if (state.reportSelectedKinds.has(kind.id)) {
+        state.reportSelectedKinds.delete(kind.id);
+        btn.setAttribute('aria-pressed', 'false');
+      } else {
+        state.reportSelectedKinds.add(kind.id);
+        btn.setAttribute('aria-pressed', 'true');
+      }
+      updateReportSubmitButton();
+    });
+    group.appendChild(btn);
+  }
+}
+
+function updateReportCommentCount() {
+  if (el['report-comment-count']) {
+    el['report-comment-count'].textContent = `${state.reportComment.length} / ${REPORT_MAX_COMMENT_LENGTH}`;
+  }
+}
+
+function openReportView() {
+  if (state.dueQueue.length === 0 || !state.isFlipped) return;
+  const currentCard = state.dueQueue[0];
+  if (!currentCard) return;
+
+  const backScroll = el['card-back']?.querySelector?.('.back-scroll');
+  const returnSnapshot = {
+    cardId: currentCard.id,
+    scrollTop: backScroll ? (backScroll.scrollTop || 0) : 0,
+    exampleStates: captureCurrentExampleLineStates(),
+    senseState: snapshotSenseSessionState(currentCard),
+  };
+
+  // T-014 #2：開啟時停止發音、關閉查詢面板
+  stopAllAudio();
+  closeWordLookupPanel({ stopAudio: true });
+
+  const mode = getCurrentMode();
+  const hasUnseenSenses = Boolean(
+    state.activeSenses
+    && state.activeSenses.length >= 2
+    && state.senseRevealed.size < state.activeSenses.length,
+  );
+  const pictures = picturesManager.getWordPicturesSync(currentCard, mode);
+
+  clearReportSessionState();
+  state.reportWord = JSON.parse(JSON.stringify(currentCard));
+  state.reportSeen = extractSeenSnapshot(currentCard);
+  state.reportReturnSnapshot = returnSnapshot;
+  state.reportSections = buildReportSections(state.reportWord, {
+    pictures,
+    hasUnseenSenses,
+    getExampleNote: (rawLine) => notesManager.getNoteSync(rawLine, mode),
+    getCachedTranslation: (rawLine) => getCachedExampleTranslation(rawLine),
+  });
+
+  if (el['report-title']) {
+    el['report-title'].textContent = `回報 ${state.reportWord.word || ''}`;
+  }
+  if (el['report-comment']) {
+    el['report-comment'].value = '';
+  }
+  updateReportCommentCount();
+  renderReportSectionsDom();
+  renderReportKindsDom();
+  updateReportSubmitButton();
+
+  showView('report-view');
+  if (el['report-scroll']) {
+    el['report-scroll'].scrollTop = 0;
+  }
+  if (el['report-cancel-btn']) {
+    el['report-cancel-btn'].focus?.();
+  }
+}
+
+function returnToCardBackFromReport({ focusReportBtn = true, forceReportedBadge = false } = {}) {
+  const snap = state.reportReturnSnapshot;
+  clearReportSessionState();
+  restoreReviewView({
+    preferBackForWordId: snap ? snap.cardId : null,
+    restoreBackScrollTop: snap ? snap.scrollTop : null,
+    restoreExampleStates: snap ? snap.exampleStates : null,
+    restoreSenseState: snap ? snap.senseState : null,
+  });
+  if (forceReportedBadge && state.dueQueue[0]) {
+    state.pendingReportedBadgeRefresh = false;
+    renderCardReportedBadge(state.dueQueue[0], { force: true });
+  }
+  if (focusReportBtn && el['back-report-btn']) {
+    el['back-report-btn'].focus?.();
+  }
+}
+
+function handleReportCancel() {
+  if (getActiveViewId() !== 'report-view') return;
+  if (isReportDirty()) {
+    showReportDiscardBanner('cancel');
+    return;
+  }
+  returnToCardBackFromReport({ focusReportBtn: true });
+}
+
+function handleReportConfirmDiscard() {
+  const action = state.reportPendingDiscardAction;
+  hideReportDiscardBanner();
+  if (action === 'search') {
+    clearReportSessionState();
+    enterSearchMode();
+  } else if (action === 'add') {
+    clearReportSessionState();
+    enterAddMode();
+  } else {
+    returnToCardBackFromReport({ focusReportBtn: true });
+  }
+}
+
+function handleReportSubmit() {
+  if (state.isSubmittingReport || !state.reportWord) return;
+  if (!isReportDirty()) return;
+
+  state.isSubmittingReport = true;
+  if (el['report-submit-btn']) {
+    el['report-submit-btn'].disabled = true;
+  }
+
+  try {
+    const mode = getCurrentMode();
+    if (mode === 'demo') {
+      // T-014 #17：範例模式完整試用，但不送出也不保存
+      returnToCardBackFromReport({ focusReportBtn: true, forceReportedBadge: false });
+      showToast('範例模式不會真的送出');
+      return;
+    }
+
+    const marks = buildMarksFromSelection(state.reportSections, state.reportSelectedSegments);
+    const report = createReportPayload({
+      word: state.reportWord,
+      seen: state.reportSeen,
+      kinds: Array.from(state.reportSelectedKinds),
+      comment: state.reportComment,
+      marks,
+    });
+
+    const saved = reportsManager.enqueueReport(report);
+    if (!saved) {
+      state.isSubmittingReport = false;
+      updateReportSubmitButton();
+      showToast('本機儲存空間不足，無法記下回報，請稍後再試', 3500);
+      return;
+    }
+
+    returnToCardBackFromReport({ focusReportBtn: true, forceReportedBadge: true });
+    showToast('已記下，明天早上處理');
+
+    const token = getToken();
+    const epoch = state.tokenEpoch;
+    if (token && !isBrowserOffline() && !state.isSyncing) {
+      syncReportsAfterMainSync(token, epoch);
+    }
+  } finally {
+    state.isSubmittingReport = false;
+  }
+}
+
 function bindEvents() {
   // 首次設定
   el['setup-toggle-token'].addEventListener('click', () => {
@@ -5626,11 +6247,47 @@ function bindEvents() {
     });
   }
 
+  if (el['back-report-btn']) {
+    el['back-report-btn'].addEventListener('click', (e) => {
+      e.stopPropagation();
+      openReportView();
+    });
+  }
+
   if (el['back-edit-btn']) {
     el['back-edit-btn'].addEventListener('click', (e) => {
       e.stopPropagation();
       openEditView();
     });
+  }
+
+  // 卡片問題回報頁（T-014）
+  if (el['report-cancel-btn']) {
+    el['report-cancel-btn'].addEventListener('click', () => handleReportCancel());
+  }
+  if (el['report-discard-stay-btn']) {
+    el['report-discard-stay-btn'].addEventListener('click', () => hideReportDiscardBanner());
+  }
+  if (el['report-discard-confirm-btn']) {
+    el['report-discard-confirm-btn'].addEventListener('click', () => handleReportConfirmDiscard());
+  }
+  if (el['report-comment']) {
+    el['report-comment'].addEventListener('input', () => {
+      hideReportDiscardBanner();
+      const raw = String(el['report-comment'].value || '');
+      const clipped = raw.length > REPORT_MAX_COMMENT_LENGTH
+        ? raw.slice(0, REPORT_MAX_COMMENT_LENGTH)
+        : raw;
+      if (clipped !== raw) {
+        el['report-comment'].value = clipped;
+      }
+      state.reportComment = clipped;
+      updateReportCommentCount();
+      updateReportSubmitButton();
+    });
+  }
+  if (el['report-submit-btn']) {
+    el['report-submit-btn'].addEventListener('click', () => handleReportSubmit());
   }
 
   // 底部導覽列（今日 / 搜尋 / 新增）
@@ -5845,6 +6502,8 @@ function bindEvents() {
     state.preserveDueOrderOnQueuedSync = false;
     state.lastLoadFailed = false;
     clearToken();
+    const droppedReports = reportsManager.clearAllForTokenChange();
+    clearReportSessionState();
     stopAllAudio();
     audioManager.clearCache().catch(() => {});
     notesManager.clearCache().catch(() => {});
@@ -5852,6 +6511,8 @@ function bindEvents() {
     picturesManager.clearCache().catch(() => {});
     state.renderedBackPicsKey = '';
     state.pendingPicturesRefresh = false;
+    state.renderedReportedBadgeKey = '';
+    state.pendingReportedBadgeRefresh = false;
     resetSenseSessionState(null);
     resetExampleTranslationUI();
     cancelActiveAutofill();
@@ -5875,7 +6536,11 @@ function bindEvents() {
     closeSettings();
     updateSyncIndicator();
     showView('setup-view');
-    showToast('已清除本機權杖');
+    if (droppedReports > 0) {
+      showToast(`已清除本機權杖（已放棄 ${droppedReports} 則未送出的回報）`, 4000);
+    } else {
+      showToast('已清除本機權杖');
+    }
   });
 
   // T-013 #17：按「看下一個意思」切換後 350ms 內，在卡片背面以 capture 階段忽略所有滑鼠／觸控點擊（鍵盤操作不受影響）
@@ -6026,8 +6691,12 @@ function bindEvents() {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       stopAllAudio();
-      if (getCurrentMode() === 'github' && getPendingCount() > 0) {
-        syncNow({ silent: true });
+      if (getCurrentMode() === 'github') {
+        if (getPendingCount() > 0) {
+          syncNow({ silent: true });
+        } else if (getToken() && reportsManager.getPendingReportCount() > 0 && !isBrowserOffline() && !state.isSyncing) {
+          syncReportsAfterMainSync(getToken(), state.tokenEpoch);
+        }
       }
     } else if (document.visibilityState === 'visible') {
       handleReturnToForeground();
@@ -6040,15 +6709,23 @@ function bindEvents() {
 
   window.addEventListener('pagehide', () => {
     stopAllAudio();
-    if (getCurrentMode() === 'github' && getPendingCount() > 0) {
-      syncNow({ silent: true });
+    if (getCurrentMode() === 'github') {
+      if (getPendingCount() > 0) {
+        syncNow({ silent: true });
+      } else if (getToken() && reportsManager.getPendingReportCount() > 0 && !isBrowserOffline() && !state.isSyncing) {
+        syncReportsAfterMainSync(getToken(), state.tokenEpoch);
+      }
     }
   });
 
   window.addEventListener('online', () => {
     audioManager.handleOnline();
-    if (getCurrentMode() === 'github' && getToken() && getPendingCount() > 0) {
-      syncNow({ silent: true, queueIfBusy: true });
+    if (getCurrentMode() === 'github' && getToken()) {
+      if (getPendingCount() > 0) {
+        syncNow({ silent: true, queueIfBusy: true });
+      } else if (reportsManager.getPendingReportCount() > 0 && !state.isSyncing) {
+        syncReportsAfterMainSync(getToken(), state.tokenEpoch);
+      }
     }
     if (getCurrentMode() === 'github' && getToken() && getActiveViewId() === 'review-view') {
       prefetchUpcomingAudio();
@@ -6061,7 +6738,18 @@ function bindEvents() {
 
 function registerServiceWorker() {
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    const backfillPics = () => {
+      picturesManager.backfillPicturesCache?.().catch(() => {});
+    };
+    navigator.serviceWorker.addEventListener?.('controllerchange', backfillPics);
+    navigator.serviceWorker.register('./sw.js')
+      .then(() => navigator.serviceWorker.ready)
+      .then(() => {
+        if (navigator.serviceWorker.controller) {
+          backfillPics();
+        }
+      })
+      .catch(() => {});
   }
 }
 

@@ -9,6 +9,7 @@ const KEYS = {
   TOKEN: 'vocab_app_v1_token',
   WORDS: 'vocab_app_v1_words',
   PENDING: 'vocab_app_v1_pending',
+  PENDING_BASES: 'vocab_app_v1_pending_bases',
   UNDO_GUARDS: 'vocab_app_v1_undo_guards',
   ADD_DRAFT: 'vocab_app_v1_add_draft',
   DEMO_WORDS: 'vocab_app_v1_demo_words',
@@ -120,6 +121,23 @@ export function savePendingChanges(pendingObj, mode = 'github') {
 export function clearPendingChanges(mode = 'github') {
   try {
     localStorage.removeItem(getPendingKey(mode));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadPendingBases() {
+  const obj = safeGetJson(KEYS.PENDING_BASES, {});
+  return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
+}
+
+export function savePendingBases(basesObj) {
+  return safeSetJson(KEYS.PENDING_BASES, basesObj || {});
+}
+
+export function clearPendingBases() {
+  try {
+    localStorage.removeItem(KEYS.PENDING_BASES);
   } catch {
     // ignore
   }

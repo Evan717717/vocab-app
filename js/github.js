@@ -217,6 +217,9 @@ export async function syncPendingToGitHub(token, pendingMap, options = {}) {
   const undoGuards = options && options.undoGuards && typeof options.undoGuards === 'object'
     ? { ...options.undoGuards }
     : {};
+  const pendingBases = options && options.pendingBases && typeof options.pendingBases === 'object'
+    ? { ...options.pendingBases }
+    : {};
   const readOptions = options && Number.isFinite(options.readTimeoutMs) && options.readTimeoutMs > 0
     ? { timeoutMs: options.readTimeoutMs }
     : undefined;
@@ -269,7 +272,7 @@ export async function syncPendingToGitHub(token, pendingMap, options = {}) {
       };
     }
 
-    const mergedWords = mergeWords(remoteWords, effectivePending);
+    const mergedWords = mergeWords(remoteWords, effectivePending, pendingBases);
     const jsonStr = formatWordsJson(mergedWords);
     const contentBase64 = utf8ToBase64(jsonStr);
 

@@ -135,6 +135,7 @@
                   <div id="back-pos" class="pos-list pos-list-sm"></div>
                 </div>
                 <div class="back-header-actions">
+                  <button id="back-report-btn" class="edit-pill-btn report-pill-btn" type="button" aria-label="回報問題">回報</button>
                   <button id="back-edit-btn" class="edit-pill-btn" type="button" aria-label="編輯單字">編輯</button>
                   <button id="back-speak-word-btn" class="speak-icon-btn" type="button" aria-label="唸出單字" title="唸出單字">
                     <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -146,6 +147,7 @@
               </div>
 
               <div class="back-scroll">
+                <div id="back-reported-badge" class="back-reported-badge hidden" role="status">已回報，等待處理</div>
                 <div id="back-sense-nav" class="sense-nav hidden" aria-label="多個意思切換">
                   <div id="back-sense-label" class="sense-nav-label" tabindex="-1" aria-live="polite"></div>
                   <div id="back-sense-tabs" class="sense-tabs" role="group" aria-label="選擇意思編號"></div>
@@ -388,6 +390,50 @@
             </div>
           </div>
         </form>
+      </section>
+
+      <!-- 6. 卡片問題回報頁（T-014） -->
+      <section id="report-view" class="panel-card report-view hidden" aria-labelledby="report-title">
+        <div class="report-header">
+          <h1 id="report-title" class="report-title">回報</h1>
+          <button id="report-cancel-btn" class="btn-secondary btn-sm report-cancel-btn" type="button">取消</button>
+        </div>
+        <p class="report-instruction">點一下有問題的地方，會變成黃色，再點一次取消。可以點很多處。</p>
+
+        <div id="report-discard-banner" class="discard-banner hidden" role="alert">
+          <p class="discard-banner-text">有尚未送出的回報內容，確定要放棄嗎？</p>
+          <div class="discard-banner-actions">
+            <button id="report-discard-stay-btn" class="btn-secondary btn-sm" type="button">繼續填寫</button>
+            <button id="report-discard-confirm-btn" class="btn-danger-ghost btn-sm" type="button">放棄變更</button>
+          </div>
+        </div>
+
+        <div id="report-scroll" class="report-scroll">
+          <div id="report-sections" class="report-sections"></div>
+
+          <div class="report-block report-kinds-block">
+            <div class="report-section-title">怎麼了？（可不選）</div>
+            <div id="report-kinds-group" class="report-kinds-group" role="group" aria-label="問題類型"></div>
+          </div>
+
+          <div class="report-block report-comment-block">
+            <div class="report-comment-header">
+              <label class="report-section-title" for="report-comment">想補充的話（可不寫）</label>
+              <span id="report-comment-count" class="report-comment-count" aria-live="polite">0 / 500</span>
+            </div>
+            <textarea
+              id="report-comment"
+              class="text-area report-comment-input"
+              rows="3"
+              maxlength="500"
+              placeholder="例如：這個意思比較常用在合約裡"
+            ></textarea>
+          </div>
+        </div>
+
+        <div class="report-footer">
+          <button id="report-submit-btn" class="btn-primary report-submit-btn" type="button" disabled>送出回報</button>
+        </div>
       </section>
     </main>
 
