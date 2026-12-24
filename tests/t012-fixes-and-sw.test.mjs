@@ -652,6 +652,8 @@ test('T-012 #14 (AC-10): 更換權杖後且新權杖網路很慢時，不顯示�
   assert.equal(byId.get('front-sense-count').textContent, '共 2 個意思');
   byId.get('flashcard').click();
   await flush(6);
+  byId.get('back-sense-reveal-btn').click();
+  await flush(2);
   assert.ok(byId.get('back-meaning').textContent.includes('舊帳號意思一'), 'Token A 應顯示其配對意思');
   assert.ok(byId.get('back-example').querySelector('.example-split-btn'), 'Token A 應顯示其例句說明按鈕');
 

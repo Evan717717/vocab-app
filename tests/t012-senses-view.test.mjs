@@ -602,16 +602,19 @@ test('T-012 AC-13, AC-14 & F/G: 3 個意思操作流程、揭曉保留、切換�
     assert.equal(app.el('front-sense-count').classList.contains('hidden'), false);
     assert.equal(app.el('front-sense-count').textContent, '共 3 個意思');
 
-    // B: 翻到背面只顯示第 1 個意思
+    // B: 翻到背面只顯示第 1 個意思（T-015：第 1 個意思與附屬區塊預設先蓋住，點開才顯示）
     await app.el('flashcard').click();
     await app.flush(6);
     assert.equal(app.el('back-sense-nav').classList.contains('hidden'), false);
     assert.equal(app.el('back-sense-label').textContent, '第 1 個意思，共 3 個');
     assert.equal(app.el('back-sense-tabs').querySelectorAll('.sense-tab-btn').length, 3);
+    assert.equal(app.el('back-sense-reveal-btn').classList.contains('hidden'), false);
+    assert.equal(app.el('back-meaning').textContent, '');
+    await app.el('back-sense-reveal-btn').click();
     assert.equal(app.el('back-meaning').textContent, '收費');
     assert.equal(app.el('back-sense-reveal-btn').classList.contains('hidden'), true);
     assert.equal(app.el('back-sense-next-wrap').classList.contains('hidden'), false);
-    // G: 易混淆、備註、延伸說明皆顯示
+    // G: 點開後易混淆、備註、延伸說明皆顯示
     assert.equal(app.el('back-similar-section').classList.contains('hidden'), false);
     assert.equal(app.el('back-note-section').classList.contains('hidden'), false);
     assert.equal(app.el('back-detail-section').classList.contains('hidden'), false);
@@ -743,12 +746,14 @@ test('T-012 AC-15: 第 2 個意思加入單字卡返回、編輯取消保留原�
     assert.equal(app.el('back-sense-label').textContent, '第 2 個意思，共 2 個');
     assert.equal(app.el('back-meaning').textContent, '充電');
 
-    // 3) 編輯解釋後儲存 -> src 不符，立刻改用沒有配對的一般顯示（含分組與整理中提示）
+    // 3) 編輯解釋後儲存 -> src 不符，立刻改用沒有配對的一般顯示（T-015 #10：意思數量改變重新蓋住，點開後顯示新解釋）
     await app.el('back-edit-btn').click();
     app.el('word-form-meaning').value = '收費；充電；新加意思';
     await app.el('word-form').dispatchEvent('submit');
     await app.flush(6);
     assert.equal(app.el('back-sense-nav').classList.contains('hidden'), true, '改過解釋後應立刻退回一般顯示');
+    assert.equal(app.el('back-sense-reveal-btn').classList.contains('hidden'), false, '意思數量改變後應重新蓋住');
+    await app.el('back-sense-reveal-btn').click();
     assert.equal(app.el('back-meaning').textContent, '收費；充電；新加意思');
     assert.equal(app.el('back-example').querySelectorAll('.example-group').length, 2, '退回後例句依分隔線分組');
     assert.equal(app.el('back-senses-pending-hint').classList.contains('hidden'), false, '退回後 2 組例句應顯示「多個意思整理中」');
@@ -830,10 +835,11 @@ test('T-012 AC-16: 各種無效配對資料與 1 個意思皆退回一般顯示�
     assert.equal(app.el('back-senses-pending-hint').classList.contains('hidden'), true);
     assert.equal(app.el('toast').classList.contains('hidden'), true);
 
-    // 下一張含 HTML 文字：一律用 textContent 純文字顯示，不寫入 innerHTML
+    // 下一張含 HTML 文字：點開後一律用 textContent 純文字顯示，不寫入 innerHTML
     await app.el('remember-btn').click();
     await app.flush(4);
     await app.el('flashcard').click();
+    await app.el('back-sense-reveal-btn').click();
     assert.equal(app.el('back-meaning').textContent, '<b>劇本</b>');
     assert.equal(app.el('back-meaning').innerHTML, '');
   } finally {
@@ -881,7 +887,11 @@ test('T-012 AC-17: 只有 2 組以上例句或 3 段以上解釋才顯示整理�
       await app.el('sync-status-btn').click();
       await app.flush(8);
       assert.equal(app.el('card-back').classList.contains('hidden'), false, '更新配對後應保留已翻面狀態');
-      assert.equal(app.el('back-sense-nav').classList.contains('hidden'), false, '資料補上並同步後應自動改成一次看一個');
+      // T-015 #8 & AC-06：停在背面時不當場切版面移動按鈕，翻回正面再翻面後套用一次看一個
+      assert.equal(app.el('back-sense-nav').classList.contains('hidden'), true, '停在背面時同步補上配對不應當場改變版面');
+      await app.el('flashcard').click();
+      await app.el('flashcard').click();
+      assert.equal(app.el('back-sense-nav').classList.contains('hidden'), false, '重新翻面後應套用一次看一個');
       assert.equal(app.el('back-sense-label').textContent, '第 1 個意思，共 2 個');
       assert.equal(app.el('back-senses-pending-hint').classList.contains('hidden'), true);
     } finally {
@@ -1045,6 +1055,8 @@ test('T-012 AC-20: 範例模式內建 3 個意思的假卡片（affection）可�
     await app.el('flashcard').click();
     await app.flush(6);
     assert.equal(app.el('back-sense-label').textContent, '第 1 個意思，共 3 個');
+    assert.equal(app.el('back-sense-reveal-btn').classList.contains('hidden'), false);
+    await app.el('back-sense-reveal-btn').click();
     assert.equal(app.el('back-meaning').textContent, '喜愛；深情');
 
     await app.el('back-sense-next-btn').click();
