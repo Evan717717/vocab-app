@@ -1350,7 +1350,7 @@ test('T-015 #19: 從回報頁返回今日完成畫面後 700ms 內忽略完成�
   }
 });
 
-test('T-015 #18, #20, #21: 範例模式先蓋住點開才顯示、sw.js 升至 v13（圖快取不變）、docs/SPEC.md 已更新', async () => {
+test('T-015 #18, #20, #21: 範例模式先蓋住點開才顯示、sw.js 版本號（圖快取不變）、docs/SPEC.md 已更新', async () => {
   const sampleJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'samples/words.sample.json'), 'utf8'));
   const fetchImpl = async (url) => {
     if (String(url).includes('words.sample.json')) return makeGhJsonRes(sampleJson);
@@ -1372,7 +1372,7 @@ test('T-015 #18, #20, #21: 範例模式先蓋住點開才顯示、sw.js 升至 v
   }
 
   const swText = fs.readFileSync(path.join(repoRoot, 'sw.js'), 'utf8');
-  assert.match(swText, /const CACHE_NAME = 'vocab-app-shell-v13';/);
+  assert.match(swText, /const CACHE_NAME = 'vocab-app-shell-v14';/);
   assert.match(swText, /const PICS_CACHE_NAME = 'vocab-app-pics-v1';/);
 
   const specText = fs.readFileSync(path.join(repoRoot, 'docs/SPEC.md'), 'utf8');
