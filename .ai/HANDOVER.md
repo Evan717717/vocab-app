@@ -35,6 +35,10 @@ git show origin/claude/project-thread-bbk9v2:.ai/HANDOVER.md
 
 任務檔寫好後，PM 請協調者另開實作討論串。審查要修正時，PM 直接傳給該實作討論串。一次只實作一個任務；合併上線仍要 Evan 同意。
 
+### 疊著做（上一個任務審查通過、Evan 還沒同意合併時）
+
+下一個任務可以從上一個「審查通過」的任務分支開出，不必等合併。PR 的 base 先指向那個分支，並在說明寫合併順序。前一個合併後：把 base 改成 `main`，在任務分支 `git merge origin/main`（不 rebase、不 force push），`sw.js` 快取版本取較大者再加一，重跑測試。
+
 ## 3. 換手步驟
 
 1. **停舊的**：原實作方推上最後進度並停止。已經沒額度、無法操作時，Evan 關掉或停止那個視窗即可，以 GitHub 上最後一次 push 為準。
