@@ -13,6 +13,8 @@ import { playCompleteSound, playForgotSound, playRememberSound, playTapSound } f
 
 /** 換題、出結果後忽略指標點擊的時間，避免連點跳過結果卡或誤選 */
 const TAP_GUARD_MS = 350;
+/** 一直連點時保護時間會順延，但最多到這個長度 */
+const TAP_GUARD_MAX_MS = 1200;
 const PRAISE = ['答對了！', '漂亮！', '三連勝！', '太強了！', '勢不可擋！'];
 const CONFETTI_COLORS = ['#ffb400', '#ff7a66', '#ff9ecb', '#49b068', '#5cc8ff'];
 const SEEDLING_LEVEL = 2;
@@ -42,16 +44,21 @@ export function createQuizView({
 }) {
   let session = null;
   let guardUntil = 0;
+  let guardLimit = 0;
   let parts = {};
   let confettiFrame = 0;
 
   const sound = () => isSoundOn();
-  const guard = () => { guardUntil = Date.now() + TAP_GUARD_MS; };
+  const guard = () => {
+    guardUntil = Date.now() + TAP_GUARD_MS;
+    guardLimit = Date.now() + TAP_GUARD_MAX_MS;
+  };
 
   root.addEventListener('click', (e) => {
     if (e.detail !== 0 && Date.now() < guardUntil) {
       e.preventDefault();
       e.stopPropagation();
+      guardUntil = Math.min(Date.now() + TAP_GUARD_MS, guardLimit);
     }
   }, true);
 
@@ -289,7 +296,9 @@ export function createQuizView({
   function showQuestion() {
     const question = session.current();
     if (!question) {
-      showSummary();
+      // 可考的字都被刪掉、一題也沒作答時，不顯示「0 / 0」
+      if (session.summary().total === 0) onExit();
+      else showSummary();
       return;
     }
     guard();

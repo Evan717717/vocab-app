@@ -215,3 +215,42 @@ test('AC-05：小考模組不接觸儲存與同步', () => {
     assert.doesNotMatch(source, /storage\.js|github\.js|localStorage|indexedDB|fetch\(/, file);
   }
 });
+
+test('審查 1：例句與中文提示的其他詞形都遮掉', () => {
+  const cases = [
+    ['study', 'He studies and studied.'],
+    ['stop', 'It stopped, then kept stopping.'],
+    ['make', 'We are making one.'],
+    ['run', 'Keep running.'],
+    ['city', 'Two cities.'],
+    ['knife', 'Sharp knives.'],
+    ['leaf', 'Dry leaves.'],
+    ['die', 'The fire is dying.'],
+  ];
+  for (const [w, rest] of cases) {
+    const cloze = findClozeLine([`I ${w}. ${rest}`], w);
+    const shown = `${cloze.before}|${cloze.after}`;
+    assert.equal(maskWord(shown, w), shown);
+    assert.doesNotMatch(cloze.after, /stud|stop|mak|runn|cit|kniv|leav|dying/i, w);
+  }
+  assert.equal(findClozeLine(['He studies, so I study.'], 'study').before, 'He ＿＿, so I ');
+  const hint = (w, meaning) => buildQuestion(word('h', w, { meaning }), 0, { words: [] }).zhHint;
+  assert.equal(hint('stop', '停止（stopped, stopping）'), '停止');
+  assert.equal(hint('give up', '放棄（gave up 過去式）'), '放棄');
+});
+
+test('審查 2：選擇題的例句含正解中文時遮掉', () => {
+  const w = word('z', 'zorb', { meaning: '蘋果', example: '蘋果 means a zorb 蘋果 today.' });
+  const q = buildQuestion(w, 0, { words: [w] });
+  assert.equal(q.sentence.before, '＿＿ means a ');
+  assert.equal(q.sentence.after, ' ＿＿ today.');
+});
+
+test('審查 3：選項直接拿掉英文詞，不插 ＿＿', () => {
+  const target = word('a', 'app', { meaning: 'app 應用程式' });
+  const words = [target, word('b', 'pan', { meaning: '鍋子（pan）' }), word('c', 'cup', { meaning: '杯子；cups' }), word('d', 'mug', { meaning: '馬克杯' })];
+  const texts = buildQuestion(target, 0, { words, rng: seeded() }).options.map((o) => o.text);
+  assert.deepEqual([...texts].sort(), ['應用程式', '杯子', '鍋子', '馬克杯'].sort());
+  // 解釋只有英文原字，拿掉後沒有中文可考
+  assert.equal(getQuizCandidates([word('e', 'taxi', { meaning: 'taxi' })], TODAY).length, 0);
+});
