@@ -31,6 +31,10 @@ git show origin/claude/project-thread-bbk9v2:.ai/HANDOVER.md
 
 沒推上 GitHub 的內容，接手者看不到，也不能假設存在。
 
+### Claude 實作時（不需要 Evan 轉貼）
+
+任務檔寫好後，PM 請協調者另開實作討論串。審查要修正時，PM 直接傳給該實作討論串。一次只實作一個任務；合併上線仍要 Evan 同意。
+
 ## 3. 換手步驟
 
 1. **停舊的**：原實作方推上最後進度並停止。已經沒額度、無法操作時，Evan 關掉或停止那個視窗即可，以 GitHub 上最後一次 push 為準。
