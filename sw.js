@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vocab-app-shell-v11';
+const CACHE_NAME = 'vocab-app-shell-v12';
 const PICS_CACHE_NAME = 'vocab-app-pics-v1';
 const PICS_PATH_RE = /\/img\/pics\/[a-z0-9-]+\.svg$/;
 const SHELL_ASSETS = [
@@ -16,6 +16,7 @@ const SHELL_ASSETS = [
   './js/sentence-notes.js',
   './js/senses.js',
   './js/pictures.js',
+  './js/reports.js',
   './js/translate.js',
   './js/storage.js',
   './js/github.js',

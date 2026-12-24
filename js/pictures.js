@@ -639,6 +639,75 @@ export function createPicturesManager({
   }
 
   /**
+   * T-014 #28：Service Worker 接管後，將接管前已載入過的小圖補進 vocab-app-pics-v1 快取，
+   * 已在快取中的圖絕不重複下載。
+   */
+  async function backfillPicturesCache({
+    cachesApi = typeof caches !== 'undefined' ? caches : null,
+    baseHref = typeof location !== 'undefined' ? location.href : 'http://localhost/',
+  } = {}) {
+    if (!cachesApi || typeof cachesApi.open !== 'function' || typeof fetchImpl !== 'function') {
+      return { checked: 0, added: 0 };
+    }
+    if (isOffline()) {
+      return { checked: 0, added: 0 };
+    }
+    const candidates = new Set(preloadedPics);
+    if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+      try {
+        for (const img of document.querySelectorAll('.back-pic-img')) {
+          const name = img?.dataset?.picName;
+          if (isValidPictureName(name) && img.complete && img.naturalWidth > 0) {
+            candidates.add(name);
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+    if (candidates.size === 0) {
+      return { checked: 0, added: 0 };
+    }
+
+    let checked = 0;
+    let added = 0;
+    try {
+      const cache = await cachesApi.open('vocab-app-pics-v1');
+      for (const picName of candidates) {
+        const relUrl = getPictureAssetUrl(picName);
+        if (!relUrl) continue;
+        let fullUrl;
+        try {
+          fullUrl = new URL(relUrl, baseHref).href;
+        } catch {
+          continue;
+        }
+        checked += 1;
+        const existing = await cache.match(fullUrl);
+        if (existing) {
+          continue;
+        }
+        try {
+          const res = await fetchImpl(fullUrl);
+          if (res && res.ok) {
+            // 若 SW 尚未在 fetch 攔截寫入，直接補進快取（cache.put 為冪等）
+            const stillMissing = !(await cache.match(fullUrl));
+            if (stillMissing) {
+              await cache.put(fullUrl, res.clone());
+            }
+            added += 1;
+          }
+        } catch {
+          // 單張補快取失敗靜默略過
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return { checked, added };
+  }
+
+  /**
    * 清除記憶體與本機保存中的所有配對資料（清除或更換權杖時呼叫）。
    */
   async function clearCache() {
@@ -658,6 +727,7 @@ export function createPicturesManager({
     getWordPicturesSync,
     prefetchCards,
     markPictureLoaded,
+    backfillPicturesCache,
     clearCache,
     getCachedSha: () => (cachedRecord ? cachedRecord.sha : ''),
   };
