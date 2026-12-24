@@ -21,7 +21,9 @@ export const DEFAULT_AUDIO_FETCH_TIMEOUT_MS = 15000;
 export const DEFAULT_IDB_TIMEOUT_MS = 2000;
 export const DEFAULT_PLAY_START_TIMEOUT_MS = 3000;
 export const DEFAULT_ERROR_COOLDOWN_MS = 60 * 1000;
-export const AUDIO_IDB_NAME = 'vocab_app_audio_v1';
+export const AUDIO_IDB_NAME = 'vocab_app_audio_v2';
+// T-017：錄音以同檔名重做後換新庫，舊庫整個刪除
+export const LEGACY_AUDIO_IDB_NAME = 'vocab_app_audio_v1';
 export const AUDIO_IDB_VERSION = 1;
 export const AUDIO_PENDING_CLEAR_KEY = 'vocab_app_v1_audio_pending_clear';
 export const AUDIO_PENDING_CLEAR_BEFORE_KEY = 'vocab_app_v1_audio_pending_clear_before';
@@ -295,6 +297,19 @@ export function createIndexedDBAudioStore({
 
   let dbPromise = null;
   let useMemoryFallback = false;
+
+  // 不等待結果也不擋播放；失敗或被其他分頁擋住時略過，下次啟動再試
+  function deleteLegacyDb() {
+    if (dbName !== AUDIO_IDB_NAME) return;
+    try {
+      const req = idbFactory.deleteDatabase?.(LEGACY_AUDIO_IDB_NAME);
+      if (req) req.onerror = (event) => event?.preventDefault?.();
+    } catch {
+      // ignore
+    }
+  }
+
+  deleteLegacyDb();
 
   function switchToMemoryFallback() {
     useMemoryFallback = true;
@@ -630,6 +645,7 @@ export function createIndexedDBAudioStore({
 
     async clearAll(clearBefore = Date.now()) {
       await memoryFallback.clearAll();
+      deleteLegacyDb();
       // 即使本次開啟已改用記憶體保存，仍必須嘗試清除真正的 IndexedDB 資料庫內容（AC-10）；
       // 若當下無法清除，記下「待清除」標記與時間點，下次補清只清舊錄音，不刪之後新下載的錄音（T-008 #23）。
       setPendingAudioClear(true, clearBefore);
