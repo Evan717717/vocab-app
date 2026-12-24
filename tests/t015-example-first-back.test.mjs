@@ -1001,6 +1001,7 @@ test('T-015 AC-05: 第 8～10 點各種離開返回、背景同步、編輯改�
     // 開回報頁再取消回來 -> 仍蓋住
     app.byId.get('back-report-btn').click({ detail: 0 });
     app.byId.get('report-cancel-btn').click({ detail: 0 });
+    app.advanceMs(1000);
     assert.equal(app.byId.get('back-sense-reveal-btn').classList.contains('hidden'), false);
 
     // 開編輯頁改解釋後儲存回來（意思數量維持 1）-> 未點開的仍維持蓋住！
@@ -1023,10 +1024,11 @@ test('T-015 AC-05: 第 8～10 點各種離開返回、背景同步、編輯改�
     assert.equal(app.byId.get('back-meaning').textContent, '');
 
     // --- 點開狀態下的各種離開與返回 ---
+    // PR #28 F1：停在背面時點開仍維持同版本，翻回正面再翻回來才一次換成新版並維持點開
     app.byId.get('back-sense-reveal-btn').click({ detail: 0 });
-    assert.equal(app.byId.get('back-meaning').textContent, '遠端新解釋');
+    assert.equal(app.byId.get('back-meaning').textContent, '小圓石（已編輯）');
 
-    // 翻回正面再翻過來 -> 維持點開
+    // 翻回正面再翻過來 -> 一次換成新版且維持點開
     app.byId.get('flashcard').click();
     app.byId.get('flashcard').click();
     assert.equal(app.byId.get('back-sense-reveal-btn').classList.contains('hidden'), true);
@@ -1041,6 +1043,7 @@ test('T-015 AC-05: 第 8～10 點各種離開返回、背景同步、編輯改�
     // 開回報頁再取消回來 -> 維持點開
     app.byId.get('back-report-btn').click({ detail: 0 });
     app.byId.get('report-cancel-btn').click({ detail: 0 });
+    app.advanceMs(1000);
     assert.equal(app.byId.get('back-sense-reveal-btn').classList.contains('hidden'), true);
     assert.equal(app.byId.get('back-meaning').textContent, '遠端新解釋');
 
@@ -1052,7 +1055,7 @@ test('T-015 AC-05: 第 8～10 點各種離開返回、背景同步、編輯改�
     assert.equal(app.byId.get('back-sense-reveal-btn').classList.contains('hidden'), true, '已點開的編輯後數量未變應維持點開');
     assert.equal(app.byId.get('back-meaning').textContent, '最新編輯解釋');
 
-    // 背景同步帶回新解釋 -> 已點開的不可重新蓋住
+    // 背景同步帶回新解釋 -> 已點開的不可重新蓋住，且停在背面維持同版本，翻面後換新
     remoteWords = remoteWords.map((w) => (w.id === 'w-one'
       ? { ...w, meaning: '遠端再次更新', updatedAt: '2026-12-24T13:00:00.000Z' }
       : w));
@@ -1060,6 +1063,10 @@ test('T-015 AC-05: 第 8～10 點各種離開返回、背景同步、編輯改�
     app.byId.get('sync-status-btn').click({ detail: 0 });
     await flush(12);
     assert.equal(app.byId.get('back-sense-reveal-btn').classList.contains('hidden'), true, '背景同步不可重蓋已點開的解釋');
+    assert.equal(app.byId.get('back-meaning').textContent, '最新編輯解釋');
+    app.byId.get('flashcard').click();
+    app.byId.get('flashcard').click();
+    assert.equal(app.byId.get('back-sense-reveal-btn').classList.contains('hidden'), true);
     assert.equal(app.byId.get('back-meaning').textContent, '遠端再次更新');
 
     // 換到下一張卡（w-two，2 個意思）-> 重新蓋住；點開第 1 個意思後去編輯改解釋（意思數量 2 -> 1）-> 全部重新蓋住

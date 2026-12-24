@@ -292,6 +292,8 @@ const state = {
   senseRevealed: new Set(),
   senseLineStates: new Map(),
   pendingSensesRefresh: false,
+  backDisplayedWord: null,
+  pendingBackCardRefresh: false,
   targetHighlightSeq: 0,
   suppressCardFlipUntil: 0,
   suppressBackClicksUntil: 0,
@@ -2915,8 +2917,16 @@ function switchSense(nextIndex, { fromNextBtn = false, focusActiveTab = false } 
   }
 }
 
+function getBackDisplayedWord() {
+  const current = state.dueQueue[0] || null;
+  if (state.backDisplayedWord && current && state.backDisplayedWord.id === current.id) {
+    return state.backDisplayedWord;
+  }
+  return current;
+}
+
 function handleRevealSenseMeaning() {
-  const word = state.dueQueue[0];
+  const word = getBackDisplayedWord();
   if (!word) return;
   const backScroll = el['card-back']?.querySelector?.('.back-scroll');
   const prevScrollTop = backScroll ? (backScroll.scrollTop || 0) : 0;
@@ -2984,6 +2994,8 @@ function refreshCurrentCardSenses() {
 function renderCardContent(word, { grow = false, preserveSenseState = null } = {}) {
   if (!word) return false;
   state.renderedCardId = word.id;
+  state.backDisplayedWord = JSON.parse(JSON.stringify(word));
+  state.pendingBackCardRefresh = false;
   closeWordLookupPanel({ stopAudio: true });
   resetExampleTranslationUI();
 
@@ -3046,6 +3058,8 @@ function renderCurrentCard(withEnterAnimation = false) {
 
   if (state.dueQueue.length === 0) {
     state.renderedCardId = null;
+    state.backDisplayedWord = null;
+    state.pendingBackCardRefresh = false;
     state.renderedBackPicsKey = '';
     state.renderedCardPicsList = [];
     state.pendingPicturesRefresh = false;
@@ -3078,10 +3092,20 @@ function flipCard() {
   if (state.dueQueue.length === 0 || state.isAnimating) return;
   closeWordLookupPanel({ stopAudio: true });
   stopAllAudio();
-  if (state.pendingSensesRefresh && state.dueQueue[0]) {
+  if (state.pendingBackCardRefresh && state.dueQueue[0]) {
+    // PR #28 F1：翻回正面時一次將整張卡（正面＋背面）換成同步後的最新同版本，依第 8 點保留點開狀態
+    const currentWord = state.dueQueue[0];
+    const snap = snapshotSenseSessionState(state.backDisplayedWord || currentWord);
+    state.pendingBackCardRefresh = false;
+    state.pendingSensesRefresh = false;
+    state.pendingPicturesRefresh = false;
+    state.pendingReportedBadgeRefresh = false;
+    renderCardContent(currentWord, { preserveSenseState: snap });
+    state.pendingBackScrollReset = true;
+  } else if (state.pendingSensesRefresh && state.dueQueue[0]) {
     state.pendingSensesRefresh = false;
     const currentWord = state.dueQueue[0];
-    const snap = snapshotSenseSessionState(currentWord);
+    const snap = snapshotSenseSessionState(state.backDisplayedWord || currentWord);
     renderCardSenseOrGeneralBack(currentWord, { preserveSenseState: snap });
     renderCardPictures(currentWord, { force: true });
     renderCardExtraSections(currentWord);
@@ -3384,34 +3408,19 @@ function refreshDueQueueAfterSync() {
 
   if (sameCardUpdated) {
     if (state.isFlipped) {
-      // T-015 #8 & AC-06：停在背面時背景同步更新同一張卡，不可翻回正面、不可自己打開或重蓋、不可讓按鈕移動
+      // PR #28 F1：停在背面時維持翻面時的同一版本（不當場改任何背面文字／詞性／解釋／例句／按鈕／相似詞／備註／延伸說明），
+      // 延後至翻回正面或換卡時一次換成最新版；複習／編輯／同步仍讀取 state.dueQueue[0] 最新資料
+      state.pendingBackCardRefresh = true;
       renderCardPlant(nextCurrent);
       el['front-level'].textContent = `Lv. ${nextCurrent.level}`;
       el['front-due'].textContent = nextCurrent.due ? `到期 ${nextCurrent.due}` : '';
       el['front-word'].textContent = nextCurrent.word || '';
       renderPosChips(el['front-pos'], nextCurrent.pos);
-      el['back-word'].textContent = nextCurrent.word || '';
-      el['back-level'].textContent = `Lv. ${nextCurrent.level}`;
-      if (!state.activeSenses) {
-        renderPosChips(el['back-pos'], nextCurrent.pos);
-      }
       updateDecisionHints(nextCurrent);
-
-      const nextInfo = getCardSensesInfo(nextCurrent);
-      if (nextInfo.signature !== state.activeSensesSignature) {
-        state.pendingSensesRefresh = true;
-      } else if (!state.activeSenses && state.senseRevealed.has(0) && el['back-meaning']) {
-        el['back-meaning'].textContent = (nextCurrent.meaning && nextCurrent.meaning.trim())
-          ? nextCurrent.meaning
-          : '（尚未填寫解釋）';
-      }
-      if (isAnyMeaningRevealed()) {
-        renderCardExtraSections(nextCurrent);
-      }
       refreshCurrentCardPictures();
       refreshCurrentCardReportedBadge();
     } else {
-      const snap = snapshotSenseSessionState(prevCurrent);
+      const snap = snapshotSenseSessionState(state.backDisplayedWord || prevCurrent);
       renderCardContent(nextCurrent, { preserveSenseState: snap });
     }
     renderTopbar();
@@ -6334,7 +6343,7 @@ function updateReportCommentCount() {
 
 function openReportView() {
   if (state.dueQueue.length === 0 || !state.isFlipped) return;
-  const currentCard = state.dueQueue[0];
+  const currentCard = getBackDisplayedWord();
   if (!currentCard) return;
 
   const backScroll = el['card-back']?.querySelector?.('.back-scroll');
@@ -6355,7 +6364,9 @@ function openReportView() {
     : 1;
   const hasNoRevealedSenses = state.senseRevealed.size === 0;
   const hasUnseenSenses = state.senseRevealed.size < totalSenses;
-  const pictures = picturesManager.getWordPicturesSync(currentCard, mode);
+  const pictures = state.pendingPicturesRefresh
+    ? [...state.renderedCardPicsList]
+    : picturesManager.getWordPicturesSync(currentCard, mode);
 
   clearReportSessionState();
   state.reportWord = JSON.parse(JSON.stringify(currentCard));
@@ -6810,11 +6821,17 @@ function bindEvents() {
   el['settings-sync-now-btn'].addEventListener('click', async () => {
     const ok = await syncNow({ silent: false });
     if (ok && state.meta.mode === 'github') {
-      // 在新增／編輯表單、搜尋頁或回報頁中，syncNow 內的 refreshDueQueueAfterSync 已更新 dueQueue 且不跳頁
+      // PR #28 F2：syncNow 內的 refreshDueQueueAfterSync 已更新 review-view／done-view／search-view／word-form-view／report-view，
+      // 不可在 review-view 無條件重畫而翻回正面或重蓋；清單換成別張卡時 refreshDueQueueAfterSync 會自動從正面開始
       const activeView = getActiveViewId();
       if (activeView === 'report-view') {
         state.needsQueueRebuildOnToday = true;
-      } else if (activeView !== 'word-form-view' && activeView !== 'search-view') {
+      } else if (
+        activeView !== 'review-view'
+        && activeView !== 'done-view'
+        && activeView !== 'word-form-view'
+        && activeView !== 'search-view'
+      ) {
         rebuildQueueFromWords();
       }
     }

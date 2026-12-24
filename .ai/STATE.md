@@ -5,22 +5,22 @@
 - 專案根目錄：GitHub `Evan717717/vocab-app`（公開）
 - 資料 repo：`Evan717717/vocab-data`（Private）
 - 正式規格：docs/SPEC.md
-- 目前階段：T-015 已完成實作與驗收（AC-01～AC-12），待 PM 審查 PR
-- 更新時間：2026-12-24T14:13+08:00
+- 目前階段：T-015 已完成 PR #28 審查修正（F1、F2），221/221 測試通過，待 PM 複審
+- 更新時間：2026-12-24T17:09+08:00
 - 協調方式：改由 Claude Projects 的協調者（coordinator）帶多個討論串（threads）；開場簡報見 .ai/handoffs/H-003.md
 
 ## 寫入持有人
 
-- 狀態：T-015 由 Antigravity 完成並推至 `task/T-015`，開 PR 到 `main` 待 PM 審查
+- 狀態：T-015 由 Antigravity 完成 PR #28 審查修正並推至 `task/T-015`，待 PM 複審
 - 基準：`origin/claude/project-thread-bbk9v2` 最新版（`6e06206`，程式同 main `f7fd689`）
-- 最後寫入：Antigravity（Gemini），完成 T-015 與 H-019
+- 最後寫入：Antigravity（Gemini），完成 PR #28 F1、F2 修正並更新 H-019
 
 ## 當前焦點
 
 - 目前任務：.ai/tasks/T-015.md
-- 最新交接：.ai/handoffs/H-019.md（T-015 翻到背面先看例句，點了才顯示解釋）
+- 最新交接：.ai/handoffs/H-019.md（T-015 翻到背面先看例句，點了才顯示解釋；含 PR #28 F1、F2 修正）
 - 待使用者：實機驗收 T-001 AC-04、T-002 AC-09、T-003 AC-20 與 AC-21、T-004 AC-10、T-005 AC-14、T-006 AC-12、T-007 AC-13、T-008 AC-16、T-009 AC-06、T-010 AC-15、T-011 AC-14、T-012 AC-21、T-013 AC-15、T-014 AC-20、T-015 AC-13；確認 33 組重複（vocab-data/IMPORT-REPORT.md）
-- 下一個具體動作：PM（Claude）審查 `task/T-015` PR，合併上線後由 Evan 實機驗收 AC-13
+- 下一個具體動作：PM（Claude）複審 PR #28，合併上線後由 Evan 實機驗收 AC-13
 
 ## 任務索引
 
