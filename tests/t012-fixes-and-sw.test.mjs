@@ -676,9 +676,10 @@ test('T-012 #14 (AC-10): 更換權杖後且新權杖網路很慢時，不顯示�
   await flush(4);
 });
 
-test('T-012 #15: sw.js 快取版本升級至 v10、納入 ./js/senses.js，且不快取 api.github.com', () => {
+test('T-012 #15: sw.js 快取版本升級至 v10 以上、納入 ./js/senses.js，且不快取 api.github.com', () => {
   const swText = fs.readFileSync(path.join(repoRoot, 'sw.js'), 'utf8');
-  assert.match(swText, /const CACHE_NAME = 'vocab-app-shell-v10';/);
+  const verMatch = swText.match(/const CACHE_NAME = 'vocab-app-shell-v(\d+)';/);
+  assert.ok(verMatch && Number(verMatch[1]) >= 10, 'CACHE_NAME 應為 v10 或更新版本');
   assert.match(swText, /'\.\/js\/senses\.js'/);
   assert.match(swText, /url\.hostname === 'api\.github\.com'/);
   assert.doesNotMatch(swText, /'\.\/dict\//);
