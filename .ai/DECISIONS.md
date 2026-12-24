@@ -73,6 +73,12 @@
 - 排除：在卡片上長按框選（和點字、翻面衝突）；把回報寫進 `words.json`。
 - 影響：T-014、`docs/SPEC.md` 同步說明。
 
+## D-007｜實作方可在 Antigravity 與 Claude 之間互換
+
+- 日期／狀態：2026-12-24，已批准（Evan 要求暫時由 Claude 接手實作，且能隨時換回）
+- 決定：PM 固定由 Claude 擔任；實作方由 STATE 指定，任務、分支、交接、PR 與驗收格式不變；實作與審查用不同討論串；邊做邊推。
+- 影響：`.ai/HANDOVER.md`、`AGENTS.md`、`.ai/PROJECT.md`、`.ai/STATE.md`。
+
 ## D-xxx｜決策標題（複製這段建立實際決策）
 
 - 狀態：PROPOSED

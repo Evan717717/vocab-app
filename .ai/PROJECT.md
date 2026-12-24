@@ -24,6 +24,6 @@
 
 - 業主：Evan（確認規格、方向決策、最後驗收）
 - PM／架構／審查：Claude 雲端工作階段（Opus）
-- 實作：Antigravity Remote Agents（Gemini），由 Evan 貼上 PM 準備的指令接任務；只推到 `task/T-xxx` 分支，不直接改 main
+- 實作：Antigravity（Gemini，由 Evan 貼上指令接任務）或 Claude 的實作討論串，兩者可隨時互換（D-007、`.ai/HANDOVER.md`）；只推到 `task/T-xxx` 分支，不直接改 main
 - 品管：Claude 子代理（Sonnet）
 - 流程依據：`Evan717717/Personal-AI` 的 docs/automation-design.md

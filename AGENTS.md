@@ -75,3 +75,4 @@
 - 本 repo 是**公開**的。權杖、金鑰、密碼、真實單字資料一律不得 commit。詳見 `.ai/PROJECT.md` 的安全規則。
 - 正式規格在 `docs/SPEC.md`。
 - 任務以 GitHub Issue 發出，對應 `.ai/tasks/T-xxx.md`。
+- 實作方可能是 Antigravity 或 Claude。動手前先讀 `.ai/HANDOVER.md`，以規劃分支上 `.ai/STATE.md` 的「目前實作方」為準。
