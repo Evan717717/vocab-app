@@ -105,6 +105,8 @@ import {
   renderPlantSvg,
   renderSkySvg,
 } from './plant.js';
+import { getQuizCandidates } from './quiz.js';
+import { createQuizView } from './quiz-view.js';
 import {
   SEARCH_BATCH_SIZE,
   buildSearchIndex,
@@ -117,7 +119,7 @@ const BATCH_SYNC_THRESHOLD = 10;
 const REVIEW_INPUT_GUARD_MS = 400;
 const ADD_SAVE_GUARD_MS = 400;
 const SEARCH_ROW_INPUT_GUARD_MS = 400;
-const ALL_VIEW_IDS = ['setup-view', 'loading-view', 'review-view', 'done-view', 'search-view', 'word-form-view', 'report-view'];
+const ALL_VIEW_IDS = ['setup-view', 'loading-view', 'review-view', 'done-view', 'quiz-view', 'search-view', 'word-form-view', 'report-view'];
 
 function createEmptyAutofillDraftData() {
   return {
@@ -334,6 +336,7 @@ const audioManager = createAudioManager();
 const notesManager = createSentenceNotesManager();
 const sensesManager = createSensesManager();
 const picturesManager = createPicturesManager();
+let quizView = null;
 const reportsManager = createReportsManager();
 
 function recordPendingBaseIfFirstChange(wordId, baseWord, mode = getCurrentMode()) {
@@ -589,7 +592,7 @@ function bindElements() {
     'back-detail-section', 'back-detail',
     'word-lookup-panel', 'lookup-panel-title', 'lookup-select-phrase-btn', 'lookup-close-btn', 'lookup-panel-body',
     'undo-btn', 'undo-label', 'forgot-btn', 'forgot-hint', 'remember-btn', 'remember-hint',
-    'done-view', 'done-garden', 'done-title', 'done-summary', 'done-streak', 'done-undo-btn', 'done-sync-btn',
+    'done-view', 'done-garden', 'done-title', 'done-summary', 'done-streak', 'done-undo-btn', 'done-sync-btn', 'done-quiz-btn', 'quiz-view',
     'search-view', 'search-input', 'search-status', 'search-results-scroll',
     'search-intro', 'search-total-count', 'search-results-list',
     'search-empty-state', 'search-empty-text', 'search-add-word-btn', 'search-load-more-btn',
@@ -779,7 +782,11 @@ function updateBottomNav(viewId) {
 }
 
 function showView(viewId) {
-  if (viewId !== 'loading-view') {
+  // T-018：離開小考畫面就結束小考（進度只放記憶體），之後也不會自動回到小考
+  if (viewId !== 'quiz-view') {
+    quizView?.stop();
+  }
+  if (viewId !== 'loading-view' && viewId !== 'quiz-view') {
     state.lastNonLoadingView = viewId;
   }
   if (viewId !== 'review-view') {
@@ -2516,6 +2523,42 @@ function renderDoneView() {
     el['done-garden'].dataset.plantCount = String(data.plants.length);
     el['done-garden'].dataset.hasReviewed = data.hasReviewedToday ? 'true' : 'false';
   }
+  updateQuizEntry(todayStr);
+}
+
+/** T-018：今天複習過至少 1 個可考的字，才顯示「今日小考」 */
+function updateQuizEntry(todayStr) {
+  if (!el['done-quiz-btn']) return;
+  const available = getQuizCandidates(state.words, todayStr, getQuizSenses).length > 0;
+  el['done-quiz-btn'].classList.toggle('hidden', !available);
+  // 有小考時它是主要按鈕，同步按鈕退為次要
+  el['done-sync-btn']?.classList.toggle('btn-primary', !available);
+  el['done-sync-btn']?.classList.toggle('btn-secondary', available);
+}
+
+function getQuizSenses(word) {
+  return sensesManager.getWordSensesSync(word, getCurrentMode());
+}
+
+function openQuiz() {
+  if (!quizView || getActiveViewId() !== 'done-view') return;
+  const todayStr = getEffectiveTodayStr();
+  if (getQuizCandidates(state.words, todayStr, getQuizSenses).length === 0) return;
+  showView('quiz-view');
+  quizView.start(todayStr);
+}
+
+/** 回到「今日完成」；期間同步帶進新的到期卡片時回到複習 */
+function exitQuiz() {
+  if (getActiveViewId() !== 'quiz-view') return;
+  // 沿用返回保護：離開鈕的連點不可點到下一個畫面的按鈕
+  state.reportReturnTouchGuardUntil = Date.now() + REPORT_RETURN_TOUCH_GUARD_MS;
+  state.reviewInputGuardUntil = Date.now() + REVIEW_INPUT_GUARD_MS;
+  if (state.needsQueueRebuildOnToday || getEffectiveTodayStr() !== state.todayStr) {
+    rebuildQueueFromWords();
+    return;
+  }
+  renderCurrentCard(false);
 }
 
 function captureCurrentExampleLineStates() {
@@ -4232,6 +4275,14 @@ async function handleReturnToForeground() {
   if (startMode === 'github') {
     state.undoStacks.github = [];
   }
+  if (activeView === 'quiz-view') {
+    // 不打斷進行中的小考，離開時再重建今日清單
+    state.needsQueueRebuildOnToday = true;
+    if (startMode === 'github' && getToken()) {
+      syncNow({ silent: true, queueIfBusy: true });
+    }
+    return;
+  }
   if (activeView === 'setup-view' || activeView === 'loading-view') {
     return;
   }
@@ -4263,7 +4314,7 @@ async function handleReturnToForeground() {
   }
   if (getCurrentMode() !== startMode) return;
   const latestView = getActiveViewId();
-  if (latestView === 'word-form-view' || latestView === 'search-view' || latestView === 'report-view') {
+  if (latestView === 'quiz-view' || latestView === 'word-form-view' || latestView === 'search-view' || latestView === 'report-view') {
     state.needsQueueRebuildOnToday = true;
     return;
   }
@@ -5643,6 +5694,10 @@ function navigateToTodayView() {
     returnToCardBackFromReport({ focusReportBtn: true });
     return;
   }
+  if (activeView === 'quiz-view') {
+    exitQuiz();
+    return;
+  }
   const wasEdit = activeView === 'word-form-view' && state.wordFormMode === 'edit';
   const wasQuickAdd = activeView === 'word-form-view' && state.wordFormMode === 'quick-add';
   if (activeView === 'word-form-view' && state.wordFormMode === 'add') {
@@ -6783,6 +6838,7 @@ function bindEvents() {
   el['forgot-btn'].addEventListener('click', () => handleDecision('forgot'));
   el['undo-btn'].addEventListener('click', () => handleUndo());
   el['done-undo-btn'].addEventListener('click', () => handleUndo());
+  el['done-quiz-btn']?.addEventListener('click', () => openQuiz());
 
   el['done-sync-btn'].addEventListener('click', async () => {
     if (getCurrentMode() === 'demo') {
@@ -6796,7 +6852,7 @@ function bindEvents() {
     const ok = await syncNow({ silent: false });
     if (ok && getCurrentMode() === 'github') {
       const activeView = getActiveViewId();
-      if (activeView === 'word-form-view' || activeView === 'search-view' || activeView === 'report-view') {
+      if (activeView === 'quiz-view' || activeView === 'word-form-view' || activeView === 'search-view' || activeView === 'report-view') {
         state.needsQueueRebuildOnToday = true;
       } else {
         rebuildQueueFromWords();
@@ -6846,7 +6902,7 @@ function bindEvents() {
       // PR #28 F2：syncNow 內的 refreshDueQueueAfterSync 已更新 review-view／done-view／search-view／word-form-view／report-view，
       // 不可在 review-view 無條件重畫而翻回正面或重蓋；清單換成別張卡時 refreshDueQueueAfterSync 會自動從正面開始
       const activeView = getActiveViewId();
-      if (activeView === 'report-view') {
+      if (activeView === 'report-view' || activeView === 'quiz-view') {
         state.needsQueueRebuildOnToday = true;
       } else if (
         activeView !== 'review-view'
@@ -7150,6 +7206,16 @@ async function init() {
   bindElements();
   mountSkyBackgrounds();
   applyAnimationPreference();
+  if (el['quiz-view']) {
+    quizView = createQuizView({
+      root: el['quiz-view'],
+      getWords: () => state.words,
+      getSenses: getQuizSenses,
+      isSoundOn: () => state.settings.sound,
+      shouldAnimate,
+      onExit: exitQuiz,
+    });
+  }
   bindEvents();
   registerServiceWorker();
   prepareSounds();

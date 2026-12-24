@@ -240,10 +240,14 @@
         <p id="done-summary" class="done-desc"></p>
         <p id="done-streak" class="done-streak hidden"></p>
         <div class="done-actions">
+          <button id="done-quiz-btn" class="btn-primary hidden" type="button">今日小考</button>
           <button id="done-undo-btn" class="btn-secondary hidden" type="button">復原最後一張</button>
           <button id="done-sync-btn" class="btn-primary" type="button">立即同步並重新檢查</button>
         </div>
       </section>
+
+      <!-- 4a. 今日小考（T-018），內容由 js/quiz-view.js 產生 -->
+      <section id="quiz-view" class="panel-card quiz-view hidden" aria-label="今日小考"></section>
 
       <!-- 4b. 搜尋畫面（T-008） -->
       <section id="search-view" class="panel-card search-view hidden" aria-labelledby="search-title">
