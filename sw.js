@@ -1,4 +1,6 @@
-const CACHE_NAME = 'vocab-app-shell-v10';
+const CACHE_NAME = 'vocab-app-shell-v11';
+const PICS_CACHE_NAME = 'vocab-app-pics-v1';
+const PICS_PATH_RE = /\/img\/pics\/[a-z0-9-]+\.svg$/;
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -13,6 +15,7 @@ const SHELL_ASSETS = [
   './js/word-lookup.js',
   './js/sentence-notes.js',
   './js/senses.js',
+  './js/pictures.js',
   './js/translate.js',
   './js/storage.js',
   './js/github.js',
@@ -35,9 +38,10 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
+  const keepCaches = new Set([CACHE_NAME, PICS_CACHE_NAME]);
   event.waitUntil(
     caches.keys().then((keys) => Promise.all(
-      keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)),
+      keys.filter((k) => !keepCaches.has(k)).map((k) => caches.delete(k)),
     )).then(() => self.clients.claim()),
   );
 });
@@ -49,6 +53,22 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   // 永不快取 GitHub API，確保單字資料為最新
   if (url.hostname === 'api.github.com') {
+    return;
+  }
+
+  // 記憶小圖採獨立快取（cache-first），已有就直接用快取，只快取成功的回應，App 換版不刪除
+  if (url.origin === self.location.origin && PICS_PATH_RE.test(url.pathname)) {
+    event.respondWith(
+      caches.open(PICS_CACHE_NAME).then((cache) => cache.match(request).then((cached) => {
+        if (cached) return cached;
+        return fetch(request).then((response) => {
+          if (response && response.ok) {
+            cache.put(request, response.clone()).catch(() => {});
+          }
+          return response;
+        });
+      })),
+    );
     return;
   }
 

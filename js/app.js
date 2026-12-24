@@ -79,6 +79,10 @@ import {
   shouldShowSensesPendingHint,
 } from './senses.js';
 import {
+  createPicturesManager,
+  getPictureAssetUrl,
+} from './pictures.js';
+import {
   clampPlantLevel,
   computeDoneGardenData,
   computeFrontWordFontSizePx,
@@ -273,8 +277,11 @@ const state = {
   pendingSensesRefresh: false,
   targetHighlightSeq: 0,
   suppressCardFlipUntil: 0,
+  suppressBackClicksUntil: 0,
   lastSenseNextClickAt: 0,
   todayReturnSnapshot: null,
+  renderedBackPicsKey: '',
+  pendingPicturesRefresh: false,
 };
 
 const SENSE_DOUBLE_CLICK_GUARD_MS = 350;
@@ -284,6 +291,7 @@ let activeTokenSaveSeq = 0;
 const audioManager = createAudioManager();
 const notesManager = createSentenceNotesManager();
 const sensesManager = createSensesManager();
+const picturesManager = createPicturesManager();
 
 function refreshSensesInBackground(token) {
   if (getCurrentMode() !== 'github') return;
@@ -293,6 +301,25 @@ function refreshSensesInBackground(token) {
     onUpdated: () => {
       if (getCurrentMode() === 'github' && getToken() === reqToken) {
         refreshCurrentCardSenses();
+      }
+    },
+  }).catch(() => {});
+}
+
+function prefetchUpcomingPictures() {
+  if (!Array.isArray(state.dueQueue) || state.dueQueue.length === 0) return;
+  picturesManager.prefetchCards(state.dueQueue, getCurrentMode());
+}
+
+function refreshPicturesInBackground(token) {
+  if (getCurrentMode() !== 'github') return;
+  const reqToken = token || getToken();
+  if (!reqToken) return;
+  picturesManager.refresh(reqToken, {
+    onUpdated: () => {
+      if (getCurrentMode() === 'github' && getToken() === reqToken) {
+        prefetchUpcomingPictures();
+        refreshCurrentCardPictures();
       }
     },
   }).catch(() => {});
@@ -419,7 +446,7 @@ function bindElements() {
     'setup-error', 'setup-submit-btn', 'setup-demo-btn',
     'loading-view', 'loading-text',
     'review-view', 'flashcard', 'card-front', 'card-back',
-    'front-sky', 'front-plant', 'back-sky', 'back-plant',
+    'front-sky', 'front-plant', 'back-plant-stage', 'back-sky', 'back-plant', 'back-pics',
     'front-level', 'front-due', 'front-word', 'front-sense-count', 'front-pos', 'front-speak-btn',
     'back-word', 'back-pos', 'back-level', 'back-edit-btn', 'back-speak-word-btn',
     'back-sense-nav', 'back-sense-label', 'back-sense-tabs', 'back-sense-pos',
@@ -2160,6 +2187,78 @@ function renderCardPlant(word, { grow = false } = {}) {
   }
 }
 
+function renderCardPictures(word, { force = false } = {}) {
+  const picsEl = el['back-pics'];
+  const stageEl = el['back-plant-stage'];
+  if (!picsEl || !stageEl) return;
+
+  const pics = word ? picturesManager.getWordPicturesSync(word, getCurrentMode()) : [];
+  const nextKey = `${word?.id || ''}|${pics.join(',')}`;
+  if (!force && nextKey === state.renderedBackPicsKey) {
+    return;
+  }
+  state.renderedBackPicsKey = nextKey;
+
+  picsEl.innerHTML = '';
+  if (pics.length === 0) {
+    picsEl.classList.add('hidden');
+    stageEl.classList.remove('has-pics');
+    if (stageEl.dataset) {
+      delete stageEl.dataset.picCount;
+    }
+    return;
+  }
+
+  stageEl.classList.add('has-pics');
+  if (stageEl.dataset) {
+    stageEl.dataset.picCount = String(pics.length);
+  }
+  picsEl.classList.remove('hidden');
+
+  for (const picName of pics) {
+    const url = getPictureAssetUrl(picName);
+    if (!url) continue;
+    const img = document.createElement('img');
+    img.className = 'back-pic-img';
+    img.setAttribute('alt', '');
+    img.setAttribute('draggable', 'false');
+    img.setAttribute('decoding', 'async');
+    img.dataset.picName = picName;
+    img.addEventListener('load', () => {
+      picturesManager.markPictureLoaded(picName);
+    }, { once: true });
+    img.addEventListener('error', () => {
+      // T-013 #12：載入失敗只隱藏該張圖，維持本張卡風景高度避免按鈕移動
+      img.classList.add('hidden');
+    }, { once: true });
+    img.setAttribute('src', url);
+    img.src = url;
+    picsEl.appendChild(img);
+  }
+}
+
+function refreshCurrentCardPictures() {
+  if (getCurrentMode() !== 'github' || state.dueQueue.length === 0) return;
+  const currentWord = state.dueQueue[0];
+  if (!currentWord || state.renderedCardId !== currentWord.id) return;
+
+  const pics = picturesManager.getWordPicturesSync(currentWord, 'github');
+  const nextKey = `${currentWord.id}|${pics.join(',')}`;
+  if (nextKey === state.renderedBackPicsKey) {
+    state.pendingPicturesRefresh = false;
+    return;
+  }
+
+  // T-013 #4：正在看背面時不要當場改版面，等換卡或重新翻面才套用
+  if (state.isFlipped) {
+    state.pendingPicturesRefresh = true;
+    return;
+  }
+
+  state.pendingPicturesRefresh = false;
+  renderCardPictures(currentWord, { force: true });
+}
+
 function renderDoneView() {
   const todayStr = getEffectiveTodayStr();
   const data = computeDoneGardenData(state.words, todayStr);
@@ -2229,6 +2328,7 @@ function resetSenseSessionState(cardId = null) {
   state.senseLineStates = new Map();
   state.pendingSensesRefresh = false;
   state.lastSenseNextClickAt = 0;
+  state.suppressBackClicksUntil = 0;
   state.todayReturnSnapshot = null;
   state.targetHighlightSeq += 1;
 }
@@ -2601,8 +2701,10 @@ function renderCardContent(word, { grow = false, preserveSenseState = null } = {
   closeWordLookupPanel({ stopAudio: true });
   resetExampleTranslationUI();
 
-  // 植物與單字字級
+  // 植物、記憶小圖與單字字級
   renderCardPlant(word, { grow });
+  state.pendingPicturesRefresh = false;
+  renderCardPictures(word, { force: true });
   if (el.flashcard && typeof el.flashcard.style?.setProperty === 'function') {
     el.flashcard.style.setProperty('--word-fs', `${computeFrontWordFontSizePx(word.word)}px`);
   }
@@ -2647,9 +2749,10 @@ function renderCardContent(word, { grow = false, preserveSenseState = null } = {
   el['front-speak-btn'].classList.toggle('hidden', !speechOk);
   el['back-speak-word-btn'].classList.toggle('hidden', !speechOk);
 
-  // 預先下載目前與接下來 3 張卡片的單字與每一行例句錄音、以及例句拆句說明（非阻塞）
+  // 預先下載目前與接下來 3 張卡片的單字與每一行例句錄音、例句拆句說明、記憶小圖（非阻塞）
   prefetchUpcomingAudio();
   prefetchUpcomingNotes();
+  prefetchUpcomingPictures();
   return sensePreserved;
 }
 
@@ -2674,6 +2777,8 @@ function renderCurrentCard(withEnterAnimation = false) {
 
   if (state.dueQueue.length === 0) {
     state.renderedCardId = null;
+    state.renderedBackPicsKey = '';
+    state.pendingPicturesRefresh = false;
     resetSenseSessionState(null);
     renderDoneView();
     return;
@@ -2707,6 +2812,10 @@ function flipCard() {
     state.pendingBackScrollReset = true;
   }
   state.isFlipped = !state.isFlipped;
+  if (state.isFlipped && state.pendingPicturesRefresh && state.dueQueue[0]) {
+    state.pendingPicturesRefresh = false;
+    renderCardPictures(state.dueQueue[0], { force: true });
+  }
   el['card-front'].classList.toggle('hidden', state.isFlipped);
   el['card-back'].classList.toggle('hidden', !state.isFlipped);
   if (state.isFlipped && state.pendingBackScrollReset) {
@@ -3102,6 +3211,7 @@ async function syncNow({ silent = false, queueIfBusy = false } = {}) {
     refreshDueQueueAfterSync();
     refreshNotesManifestAndPrefetch(token);
     refreshSensesInBackground(token);
+    refreshPicturesInBackground(token);
 
     if (conflictedUndoWords.length > 0) {
       const names = conflictedUndoWords.map((c) => `「${c.word}」`).join('、');
@@ -3179,6 +3289,7 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
       updateSyncIndicator();
       rebuildQueueFromWords();
       refreshSensesInBackground(token);
+      refreshPicturesInBackground(token);
       if (!isBrowserOffline()) {
         syncNow({ silent: true, queueIfBusy: true });
       }
@@ -3252,10 +3363,13 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
         await Promise.all([
           notesManager.clearCache().catch(() => {}),
           sensesManager.clearCache().catch(() => {}),
+          picturesManager.clearCache().catch(() => {}),
         ]);
         if (reqId !== modeLoadSeq || loadTokenEpoch !== state.tokenEpoch) {
           return false;
         }
+        state.renderedBackPicsKey = '';
+        state.pendingPicturesRefresh = false;
         resetSenseSessionState(null);
       }
       saveToken(token);
@@ -3272,6 +3386,7 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
     rebuildQueueFromWords();
     refreshNotesManifestAndPrefetch(token);
     refreshSensesInBackground(token);
+    refreshPicturesInBackground(token);
 
     if (conflictedUndoWords.length > 0) {
       const names = conflictedUndoWords.map((c) => `「${c.word}」`).join('、');
@@ -3305,6 +3420,7 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
       updateSyncIndicator('error', '離線快取');
       rebuildQueueFromWords();
       refreshSensesInBackground(token);
+      refreshPicturesInBackground(token);
       showToast(`無法連線 GitHub，已載入本機快取（${err.message}）`, 4200);
       return true;
     }
@@ -3395,10 +3511,13 @@ async function saveTokenFromSettings(token) {
       await Promise.all([
         notesManager.clearCache().catch(() => {}),
         sensesManager.clearCache().catch(() => {}),
+        picturesManager.clearCache().catch(() => {}),
       ]);
       if (!isSaveStillValid()) {
         return false;
       }
+      state.renderedBackPicsKey = '';
+      state.pendingPicturesRefresh = false;
       resetSenseSessionState(null);
     }
     modeLoadSeq += 1;
@@ -3422,6 +3541,7 @@ async function saveTokenFromSettings(token) {
     rebuildQueueFromWords();
     refreshNotesManifestAndPrefetch(token);
     refreshSensesInBackground(token);
+    refreshPicturesInBackground(token);
 
     if (conflictedUndoWords.length > 0) {
       const names = conflictedUndoWords.map((c) => `「${c.word}」`).join('、');
@@ -3624,6 +3744,7 @@ async function exitDemoMode() {
         updateSyncIndicator('error', '離線快取');
         rebuildQueueFromWords();
         refreshSensesInBackground(token);
+        refreshPicturesInBackground(token);
         showToast('目前離線，已載入本機快取單字庫', 3500);
         return true;
       }
@@ -5728,6 +5849,9 @@ function bindEvents() {
     audioManager.clearCache().catch(() => {});
     notesManager.clearCache().catch(() => {});
     sensesManager.clearCache().catch(() => {});
+    picturesManager.clearCache().catch(() => {});
+    state.renderedBackPicsKey = '';
+    state.pendingPicturesRefresh = false;
     resetSenseSessionState(null);
     resetExampleTranslationUI();
     cancelActiveAutofill();
@@ -5754,25 +5878,44 @@ function bindEvents() {
     showToast('已清除本機權杖');
   });
 
+  // T-013 #17：按「看下一個意思」切換後 350ms 內，在卡片背面以 capture 階段忽略所有滑鼠／觸控點擊（鍵盤操作不受影響）
+  if (el['card-back']) {
+    el['card-back'].addEventListener('click', (e) => {
+      if (e.detail === 0) return;
+      if (Date.now() < state.suppressBackClicksUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === 'function') {
+          e.stopImmediatePropagation();
+        }
+      }
+    }, true);
+  }
+
   if (el['back-sense-reveal-btn']) {
     el['back-sense-reveal-btn'].addEventListener('click', (e) => {
       e.stopPropagation();
       state.lastSenseNextClickAt = 0;
-      state.suppressCardFlipUntil = Date.now() + SENSE_DOUBLE_CLICK_GUARD_MS;
+      if (e.detail !== 0) {
+        state.suppressCardFlipUntil = Date.now() + SENSE_DOUBLE_CLICK_GUARD_MS;
+      }
       handleRevealSenseMeaning();
     });
   }
   if (el['back-sense-next-btn']) {
     el['back-sense-next-btn'].addEventListener('click', (e) => {
       e.stopPropagation();
+      const isKeyboardClick = e.detail === 0;
       const now = Date.now();
-      if (now - state.lastSenseNextClickAt < SENSE_DOUBLE_CLICK_GUARD_MS) {
-        state.suppressCardFlipUntil = now + SENSE_DOUBLE_CLICK_GUARD_MS;
+      if (!isKeyboardClick && now - state.lastSenseNextClickAt < SENSE_DOUBLE_CLICK_GUARD_MS) {
         return;
       }
-      state.lastSenseNextClickAt = now;
-      state.suppressCardFlipUntil = now + SENSE_DOUBLE_CLICK_GUARD_MS;
       if (state.activeSenses && state.senseIndex < state.activeSenses.length - 1) {
+        if (!isKeyboardClick) {
+          state.lastSenseNextClickAt = now;
+          state.suppressBackClicksUntil = now + SENSE_DOUBLE_CLICK_GUARD_MS;
+          state.suppressCardFlipUntil = now + SENSE_DOUBLE_CLICK_GUARD_MS;
+        }
         switchSense(state.senseIndex + 1, { fromNextBtn: true });
       }
     });
@@ -5909,6 +6052,7 @@ function bindEvents() {
     }
     if (getCurrentMode() === 'github' && getToken() && getActiveViewId() === 'review-view') {
       prefetchUpcomingAudio();
+      prefetchUpcomingPictures();
     }
   });
 
