@@ -858,6 +858,21 @@ test('AC-01: 兩組驗算值與空白/換行正規化、大小寫與標點保留
 // AC-02: 有錄音時點單字與例句喇叭播錄音、不呼叫內建語音、Blob 為 audio/mpeg（含本機讀回）
 // ============================================================================
 
+function findFirstExampleSpeakBtn(root) {
+  if (!root) return null;
+  for (const child of root.children || []) {
+    if (
+      String(child.className || '').split(/\s+/).includes('example-speak-btn')
+      || child.classList?.contains?.('example-speak-btn')
+    ) {
+      return child;
+    }
+    const nested = findFirstExampleSpeakBtn(child);
+    if (nested) return nested;
+  }
+  return null;
+}
+
 test('AC-02: 有錄音時播錄音不呼叫內建語音；Blob 類型為 audio/mpeg（含從本機讀回），假回應 Content-Type 為 raw+json', async () => {
   const wordHash = computeAudioHash('subsidy');
   const exHash = computeAudioHash('The farm gets a government subsidy.');
@@ -878,8 +893,10 @@ test('AC-02: 有錄音時播錄音不呼叫內建語音；Blob 類型為 audio/m
     assert.equal(app.audioEnv.speechCalls.length, 0, '不應呼叫內建語音');
     assert.equal(app.audioEnv.createdBlobs[0].type, AUDIO_MIME_TYPE);
 
-    // 點背面例句喇叭
-    await app.el('back-speak-example-btn').click();
+    // 點背面第 1 句例句發音按鈕（T-012 #5 改為每句各自發音）
+    const lineSpeakBtn = findFirstExampleSpeakBtn(app.el('back-example'));
+    assert.ok(lineSpeakBtn, '應顯示例句發音按鈕');
+    await lineSpeakBtn.click();
     await app.flush(4);
     assert.equal(app.audioEnv.instances.length, 1, '仍共用同一個播放器');
     assert.equal(app.audioEnv.playCalls.length, 2);
@@ -1057,8 +1074,10 @@ test('AC-04: 播過一次後離線再播（包含同次工作階段與重開 App
   const app = await mountApp({ network, fakeIndexedDB });
 
   try {
+    const lineSpeakBtn = findFirstExampleSpeakBtn(app.el('back-example'));
+    assert.ok(lineSpeakBtn, '應顯示例句發音按鈕');
     await app.el('front-speak-btn').click();
-    await app.el('back-speak-example-btn').click();
+    await lineSpeakBtn.click();
     await app.flush(4);
     assert.equal(app.audioEnv.playCalls.length, 2);
     assert.equal(app.audioEnv.speechCalls.length, 0);
@@ -1067,7 +1086,7 @@ test('AC-04: 播過一次後離線再播（包含同次工作階段與重開 App
     app.setOnline(false);
     const reqCountBefore = network.getAudioRequests().length;
     await app.el('front-speak-btn').click();
-    await app.el('back-speak-example-btn').click();
+    await lineSpeakBtn.click();
     await app.flush(4);
     assert.equal(app.audioEnv.playCalls.length, 4);
     assert.equal(app.audioEnv.speechCalls.length, 0);
@@ -1222,7 +1241,9 @@ test('AC-07: 編輯例句後點喇叭，應依新句子查詢／播放，絕不�
 
   try {
     // 先播舊例句（讓舊例句進本機快取）
-    await app.el('back-speak-example-btn').click();
+    const oldSpeakBtn = findFirstExampleSpeakBtn(app.el('back-example'));
+    assert.ok(oldSpeakBtn, '應顯示舊例句發音按鈕');
+    await oldSpeakBtn.click();
     await app.flush(4);
     const oldBlobUrl = app.audioEnv.playCalls[0].src;
 
@@ -1239,7 +1260,9 @@ test('AC-07: 編輯例句後點喇叭，應依新句子查詢／播放，絕不�
     );
 
     // 點例句喇叭應播新錄音，不是舊的
-    await app.el('back-speak-example-btn').click();
+    const newSpeakBtn = findFirstExampleSpeakBtn(app.el('back-example'));
+    assert.ok(newSpeakBtn, '應顯示新例句發音按鈕');
+    await newSpeakBtn.click();
     await app.flush(4);
     const latestPlay = app.audioEnv.playCalls[app.audioEnv.playCalls.length - 1];
     assert.notEqual(latestPlay.src, oldBlobUrl);

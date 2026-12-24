@@ -58,9 +58,12 @@ import {
 import { translateExampleText, translateSingleSentence } from './translate.js';
 import {
   MAX_MANUAL_PHRASE_WORDS,
+  extractExampleSentenceLines,
   findExistingWordForLookup,
   findPhrasesAtWord,
   formatLookupErrorMessage,
+  groupExampleLines,
+  lookupInflections,
   lookupManualPhraseRange,
   lookupSingleWord,
   splitExampleRawLines,
@@ -71,6 +74,10 @@ import {
   findNotePhrasesAtWord,
   findNotePhrasesInChunk,
 } from './sentence-notes.js';
+import {
+  createSensesManager,
+  shouldShowSensesPendingHint,
+} from './senses.js';
 import {
   clampPlantLevel,
   computeDoneGardenData,
@@ -200,6 +207,7 @@ const state = {
   editReturnTarget: 'today', // today | search
   editingWordId: null,
   editingOriginalSnapshot: null,
+  editReturnSenseState: null,
   pendingDiscardAction: null,
   searchQuery: '',
   searchScrollTop: 0,
@@ -228,6 +236,7 @@ const state = {
   quickAddReturnCardId: null,
   quickAddReturnScrollTop: 0,
   quickAddReturnExampleStates: null,
+  quickAddReturnSenseState: null,
   quickAddOriginalSnapshot: null,
   quickAddAutofillState: createEmptyAutofillState(),
   lookupOpen: false,
@@ -252,12 +261,42 @@ const state = {
   tokenEpoch: 0,
   activeModeLoad: null,
   pendingInitialGithubReload: false,
+  activeSpeakBtn: null,
+  speakingLineIndex: null,
+  speakFeedbackSeq: 0,
+  activeSenses: null,
+  activeSensesSignature: '',
+  senseCardId: null,
+  senseIndex: 0,
+  senseRevealed: new Set([0]),
+  senseLineStates: new Map(),
+  pendingSensesRefresh: false,
+  targetHighlightSeq: 0,
+  suppressCardFlipUntil: 0,
+  lastSenseNextClickAt: 0,
+  todayReturnSnapshot: null,
 };
+
+const SENSE_DOUBLE_CLICK_GUARD_MS = 350;
 
 let modeLoadSeq = 0;
 let activeTokenSaveSeq = 0;
 const audioManager = createAudioManager();
 const notesManager = createSentenceNotesManager();
+const sensesManager = createSensesManager();
+
+function refreshSensesInBackground(token) {
+  if (getCurrentMode() !== 'github') return;
+  const reqToken = token || getToken();
+  if (!reqToken) return;
+  sensesManager.refresh(reqToken, {
+    onUpdated: () => {
+      if (getCurrentMode() === 'github' && getToken() === reqToken) {
+        refreshCurrentCardSenses();
+      }
+    },
+  }).catch(() => {});
+}
 
 function prefetchUpcomingNotes() {
   const mode = getCurrentMode();
@@ -323,7 +362,9 @@ function restoreCurrentModeView() {
 }
 
 function stopAllAudio() {
+  state.speakFeedbackSeq += 1;
   audioManager.stop();
+  clearSpeakingButtonState();
 }
 
 function prefetchUpcomingAudio() {
@@ -379,10 +420,12 @@ function bindElements() {
     'loading-view', 'loading-text',
     'review-view', 'flashcard', 'card-front', 'card-back',
     'front-sky', 'front-plant', 'back-sky', 'back-plant',
-    'front-level', 'front-due', 'front-word', 'front-pos', 'front-speak-btn',
+    'front-level', 'front-due', 'front-word', 'front-sense-count', 'front-pos', 'front-speak-btn',
     'back-word', 'back-pos', 'back-level', 'back-edit-btn', 'back-speak-word-btn',
-    'back-meaning', 'back-example-section', 'back-example', 'back-example-translation',
-    'back-translate-example-btn', 'back-speak-example-btn',
+    'back-sense-nav', 'back-sense-label', 'back-sense-tabs', 'back-sense-pos',
+    'back-senses-pending-hint', 'back-sense-reveal-btn',
+    'back-meaning', 'back-example-section', 'back-example-header', 'back-example', 'back-example-translation',
+    'back-translate-example-btn', 'back-sense-next-wrap', 'back-sense-next-btn',
     'back-similar-section', 'back-similar',
     'back-note-section', 'back-note',
     'back-detail-section', 'back-detail',
@@ -1526,6 +1569,9 @@ function renderExampleLineSentence(lineObj, lineIndex) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'example-word-btn';
+      if (lineObj.targetWordIndices?.has(tok.wordIndex)) {
+        btn.classList.add('target-word');
+      }
       btn.textContent = tok.text;
       btn.dataset.lineIndex = String(lineIndex);
       btn.dataset.wordIndex = String(tok.wordIndex);
@@ -1845,10 +1891,37 @@ async function handleToggleLineTranslation(lineObj, btnEl) {
   }
 }
 
+const LINE_SPEAK_ICON_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>';
+
 function renderExampleLineActions(lineObj, lineIndex) {
   const { actionsEl, note } = lineObj;
   if (!actionsEl) return;
   actionsEl.innerHTML = '';
+  lineObj.speakBtn = null;
+
+  // T-012 #5：每一句的按鈕列最前面加「發音」圖示按鈕，只唸這一句
+  if (isAnyPronunciationSupported()) {
+    const speakBtn = document.createElement('button');
+    speakBtn.type = 'button';
+    speakBtn.className = 'example-note-btn example-speak-btn';
+    speakBtn.setAttribute('aria-label', '唸出這句例句');
+    speakBtn.title = '發音';
+    speakBtn.innerHTML = LINE_SPEAK_ICON_SVG;
+    const isCurrentlySpeaking = state.speakingLineIndex === lineIndex && state.activeSpeakBtn !== null;
+    if (isCurrentlySpeaking) {
+      speakBtn.classList.add('speaking');
+      speakBtn.setAttribute('aria-pressed', 'true');
+      state.activeSpeakBtn = speakBtn;
+    } else {
+      speakBtn.setAttribute('aria-pressed', 'false');
+    }
+    speakBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      speakWithButtonFeedback(lineObj.rawLine, speakBtn, { lineIndex });
+    });
+    lineObj.speakBtn = speakBtn;
+    actionsEl.appendChild(speakBtn);
+  }
 
   const hasChunks = Boolean(note && Array.isArray(note.chunks) && note.chunks.length >= 2);
   const hasGrammar = Boolean(note && Array.isArray(note.grammar) && note.grammar.length > 0);
@@ -1960,15 +2033,98 @@ function abortAllLineTranslations() {
   }
 }
 
-function renderBackExample(word) {
+function renderExampleLinesIntoContainer(container, groups, { showGroupNumbers = false } = {}) {
+  const mode = getCurrentMode();
+  const lineObjs = [];
+  let lineIndex = 0;
+
+  groups.forEach((groupLines, groupIdx) => {
+    let targetParent = container;
+    if (showGroupNumbers) {
+      const groupEl = document.createElement('div');
+      groupEl.className = 'example-group';
+      groupEl.dataset.groupIndex = String(groupIdx);
+
+      const groupLabel = document.createElement('div');
+      groupLabel.className = 'section-label example-group-label';
+      groupLabel.textContent = `例句 ${groupIdx + 1}`;
+      groupEl.appendChild(groupLabel);
+      container.appendChild(groupEl);
+      targetParent = groupEl;
+    }
+
+    for (const rawLine of groupLines) {
+      const currentLineIndex = lineIndex;
+      lineIndex += 1;
+      const tokens = tokenizeExampleLine(rawLine);
+      const note = notesManager.getNoteSync(rawLine, mode);
+
+      const lineBlock = document.createElement('div');
+      lineBlock.className = 'example-line-block';
+      lineBlock.dataset.lineIndex = String(currentLineIndex);
+
+      const sentenceEl = document.createElement('div');
+      sentenceEl.className = 'example-line-sentence';
+
+      const actionsEl = document.createElement('div');
+      actionsEl.className = 'example-line-actions example-notes-bar hidden';
+
+      const grammarEl = document.createElement('div');
+      grammarEl.className = 'example-grammar-box hidden';
+
+      const translationEl = document.createElement('div');
+      translationEl.className = 'example-line-translation hidden';
+
+      const lineObj = {
+        rawLine,
+        tokens,
+        note,
+        isSplit: false,
+        selectedChunkIndex: null,
+        grammarOpen: false,
+        translationOpen: false,
+        translationReqSeq: 0,
+        translationAbort: null,
+        wordButtons: new Map(),
+        chunkButtons: new Map(),
+        speakBtn: null,
+        lineBlock,
+        sentenceEl,
+        actionsEl,
+        grammarEl,
+        translationEl,
+      };
+
+      renderExampleLineSentence(lineObj, currentLineIndex);
+      lineBlock.appendChild(sentenceEl);
+      lineBlock.appendChild(actionsEl);
+      lineBlock.appendChild(grammarEl);
+      lineBlock.appendChild(translationEl);
+      targetParent.appendChild(lineBlock);
+
+      lineObjs.push(lineObj);
+    }
+  });
+
+  state.lookupExampleLines = lineObjs;
+  lineObjs.forEach((lineObj, idx) => {
+    renderExampleLineActions(lineObj, idx);
+  });
+}
+
+function renderBackExample(word, { overrideLines = null } = {}) {
   const container = el['back-example'];
   if (!container) return;
   abortAllLineTranslations();
   container.innerHTML = '';
   state.lookupExampleLines = [];
 
-  const exampleText = word?.example || '';
-  if (!exampleText.trim()) {
+  const isSenseOverride = Array.isArray(overrideLines);
+  const groups = isSenseOverride
+    ? (overrideLines.length > 0 ? [overrideLines] : [])
+    : groupExampleLines(word?.example || '');
+
+  if (groups.length === 0) {
     el['back-example-section']?.classList.add('hidden');
     return;
   }
@@ -1976,67 +2132,15 @@ function renderBackExample(word) {
   // 既有假 DOM 單元測試會直接讀 back-example.textContent（無子節點自動串接），
   // 真實瀏覽器（typeof Node !== 'undefined'）則由子節點自動組成 textContent
   if (typeof Node === 'undefined') {
-    container.textContent = exampleText;
+    container.textContent = groups.flat().join('\n');
   }
 
-  const mode = getCurrentMode();
-  const rawLines = splitExampleRawLines(exampleText);
-  const lineObjs = [];
+  const showGroupNumbers = !isSenseOverride && groups.length >= 2;
+  if (el['back-example-header']) {
+    el['back-example-header'].classList.toggle('hidden', showGroupNumbers);
+  }
 
-  rawLines.forEach((rawLine, lineIndex) => {
-    const tokens = tokenizeExampleLine(rawLine);
-    const note = notesManager.getNoteSync(rawLine, mode);
-
-    const lineBlock = document.createElement('div');
-    lineBlock.className = 'example-line-block';
-    lineBlock.dataset.lineIndex = String(lineIndex);
-
-    const sentenceEl = document.createElement('div');
-    sentenceEl.className = 'example-line-sentence';
-
-    const actionsEl = document.createElement('div');
-    actionsEl.className = 'example-line-actions example-notes-bar hidden';
-
-    const grammarEl = document.createElement('div');
-    grammarEl.className = 'example-grammar-box hidden';
-
-    const translationEl = document.createElement('div');
-    translationEl.className = 'example-line-translation hidden';
-
-    const lineObj = {
-      rawLine,
-      tokens,
-      note,
-      isSplit: false,
-      selectedChunkIndex: null,
-      grammarOpen: false,
-      translationOpen: false,
-      translationReqSeq: 0,
-      translationAbort: null,
-      wordButtons: new Map(),
-      chunkButtons: new Map(),
-      lineBlock,
-      sentenceEl,
-      actionsEl,
-      grammarEl,
-      translationEl,
-    };
-
-    renderExampleLineSentence(lineObj, lineIndex);
-    lineBlock.appendChild(sentenceEl);
-    lineBlock.appendChild(actionsEl);
-    lineBlock.appendChild(grammarEl);
-    lineBlock.appendChild(translationEl);
-    container.appendChild(lineBlock);
-
-    lineObjs.push(lineObj);
-  });
-
-  state.lookupExampleLines = lineObjs;
-  lineObjs.forEach((lineObj, lineIndex) => {
-    renderExampleLineActions(lineObj, lineIndex);
-  });
-
+  renderExampleLinesIntoContainer(container, groups, { showGroupNumbers });
   el['back-example-section']?.classList.remove('hidden');
 }
 
@@ -2077,8 +2181,422 @@ function renderDoneView() {
   }
 }
 
-function renderCardContent(word, { grow = false } = {}) {
+function captureCurrentExampleLineStates() {
+  return state.lookupExampleLines.map((lineObj) => {
+    const hasResolvedResult = Boolean(
+      lineObj.translationResult
+      || (lineObj.note && lineObj.note.zh),
+    );
+    const cachedText = !hasResolvedResult && lineObj.translationOpen
+      ? getCachedExampleTranslation(lineObj.rawLine)
+      : null;
+    const effectiveResult = lineObj.translationResult
+      ? { ...lineObj.translationResult }
+      : (lineObj.note && lineObj.note.zh && lineObj.translationOpen
+        ? { ok: true, text: lineObj.note.zh, isMachine: false }
+        : (typeof cachedText === 'string' && cachedText.trim()
+          ? { ok: true, text: cachedText, isMachine: true }
+          : null));
+    return {
+      rawLine: lineObj.rawLine,
+      isSplit: Boolean(lineObj.isSplit),
+      grammarOpen: Boolean(lineObj.grammarOpen),
+      translationOpen: Boolean(lineObj.translationOpen && effectiveResult),
+      translationResult: effectiveResult,
+    };
+  });
+}
+
+function saveCurrentSenseLineStates() {
+  if (!state.activeSenses || state.activeSenses.length < 2) return;
+  state.senseLineStates.set(state.senseIndex, captureCurrentExampleLineStates());
+}
+
+function computeWordContentKey(word) {
+  if (!word) return '';
+  return JSON.stringify([
+    word.word || '',
+    Array.isArray(word.pos) ? word.pos : [],
+    word.meaning || '',
+    word.example || '',
+  ]);
+}
+
+function resetSenseSessionState(cardId = null) {
+  state.senseCardId = cardId;
+  state.senseIndex = 0;
+  state.senseRevealed = new Set([0]);
+  state.senseLineStates = new Map();
+  state.pendingSensesRefresh = false;
+  state.lastSenseNextClickAt = 0;
+  state.todayReturnSnapshot = null;
+  state.targetHighlightSeq += 1;
+}
+
+function getCardSensesInfo(word) {
+  const mode = getCurrentMode();
+  const valid = sensesManager.getWordSensesSync(word, mode);
+  const hasValidSenses = Boolean(valid);
+  const multiSenses = valid && Array.isArray(valid.senses) && valid.senses.length >= 2
+    ? valid.senses
+    : null;
+  const signature = multiSenses ? JSON.stringify(multiSenses) : (hasValidSenses ? 'single' : '');
+  return { hasValidSenses, multiSenses, signature };
+}
+
+function markLineTargetWordIndices(lineObj, indices) {
+  if (!lineObj.targetWordIndices) {
+    lineObj.targetWordIndices = new Set();
+  }
+  for (const idx of indices) {
+    lineObj.targetWordIndices.add(idx);
+    const btn = lineObj.wordButtons.get(idx);
+    if (btn) {
+      btn.classList.add('target-word');
+    }
+  }
+}
+
+async function applyTargetWordHighlights(word) {
+  const seq = ++state.targetHighlightSeq;
+  const headwordTokens = tokenizeExampleLine(word?.word || '')
+    .filter((t) => t.type === 'word')
+    .map((t) => t.lookupKey)
+    .filter(Boolean);
+  if (headwordTokens.length === 0) return;
+
+  const linesSnapshot = [...state.lookupExampleLines];
+  if (linesSnapshot.length === 0) return;
+
+  if (headwordTokens.length === 1) {
+    const targetKey = headwordTokens[0];
+    const uniqueOtherKeys = new Set();
+
+    for (const lineObj of linesSnapshot) {
+      const exactIndices = [];
+      for (const tok of lineObj.tokens) {
+        if (tok.type !== 'word') continue;
+        if (tok.lookupKey === targetKey) {
+          exactIndices.push(tok.wordIndex);
+        } else if (tok.lookupKey) {
+          uniqueOtherKeys.add(tok.lookupKey);
+        }
+      }
+      if (exactIndices.length > 0) {
+        markLineTargetWordIndices(lineObj, exactIndices);
+      }
+    }
+
+    if (uniqueOtherKeys.size === 0) return;
+    const keysArr = [...uniqueOtherKeys];
+    const inflResults = await Promise.all(
+      keysArr.map((k) => lookupInflections(k).catch(() => ({ ok: false, lemmas: [] }))),
+    );
+    if (seq !== state.targetHighlightSeq) return;
+
+    const matchedKeys = new Set();
+    keysArr.forEach((k, i) => {
+      const r = inflResults[i];
+      if (r && r.ok && Array.isArray(r.lemmas) && r.lemmas.includes(targetKey)) {
+        matchedKeys.add(k);
+      }
+    });
+    if (matchedKeys.size === 0) return;
+
+    for (const lineObj of linesSnapshot) {
+      const inflIndices = [];
+      for (const tok of lineObj.tokens) {
+        if (tok.type === 'word' && matchedKeys.has(tok.lookupKey)) {
+          inflIndices.push(tok.wordIndex);
+        }
+      }
+      if (inflIndices.length > 0) {
+        markLineTargetWordIndices(lineObj, inflIndices);
+      }
+    }
+    return;
+  }
+
+  // 片語／多字目標詞：比對同一 runId 內連續單字（含變化形還原）
+  const uniqueKeys = new Set();
+  for (const lineObj of linesSnapshot) {
+    for (const tok of lineObj.tokens) {
+      if (tok.type === 'word' && tok.lookupKey) uniqueKeys.add(tok.lookupKey);
+    }
+  }
+  const keysArr = [...uniqueKeys];
+  const inflResults = await Promise.all(
+    keysArr.map((k) => lookupInflections(k).catch(() => ({ ok: false, lemmas: [] }))),
+  );
+  if (seq !== state.targetHighlightSeq) return;
+
+  const formsMap = new Map();
+  keysArr.forEach((k, i) => {
+    const forms = new Set([k]);
+    const r = inflResults[i];
+    if (r && r.ok && Array.isArray(r.lemmas)) {
+      for (const l of r.lemmas) forms.add(l);
+    }
+    formsMap.set(k, forms);
+  });
+
+  const targetLen = headwordTokens.length;
+  for (const lineObj of linesSnapshot) {
+    const wordTokens = lineObj.tokens.filter((t) => t.type === 'word');
+    const matchedIndices = [];
+    for (let i = 0; i <= wordTokens.length - targetLen; i += 1) {
+      const firstRun = wordTokens[i].runId;
+      let ok = true;
+      for (let j = 0; j < targetLen; j += 1) {
+        const wt = wordTokens[i + j];
+        if (wt.runId !== firstRun) {
+          ok = false;
+          break;
+        }
+        const forms = formsMap.get(wt.lookupKey);
+        if (!forms || !forms.has(headwordTokens[j])) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) {
+        for (let j = 0; j < targetLen; j += 1) {
+          matchedIndices.push(wordTokens[i + j].wordIndex);
+        }
+      }
+    }
+    if (matchedIndices.length > 0) {
+      markLineTargetWordIndices(lineObj, matchedIndices);
+    }
+  }
+}
+
+function renderSenseBackView(word, { restoreLineStates = null } = {}) {
+  const senses = state.activeSenses;
+  if (!Array.isArray(senses) || senses.length < 2) return;
+  const total = senses.length;
+  const idx = Math.min(Math.max(state.senseIndex, 0), total - 1);
+  state.senseIndex = idx;
+  const sense = senses[idx];
+
+  if (el['front-sense-count']) {
+    el['front-sense-count'].textContent = `共 ${total} 個意思`;
+    el['front-sense-count'].classList.remove('hidden');
+  }
+  el['back-pos']?.classList.add('hidden');
+  el['back-senses-pending-hint']?.classList.add('hidden');
+
+  if (el['back-sense-nav']) {
+    el['back-sense-nav'].classList.remove('hidden');
+  }
+  if (el['back-sense-label']) {
+    el['back-sense-label'].textContent = `第 ${idx + 1} 個意思，共 ${total} 個`;
+  }
+  if (el['back-sense-tabs']) {
+    el['back-sense-tabs'].innerHTML = '';
+    for (let i = 0; i < total; i += 1) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'sense-tab-btn';
+      btn.textContent = String(i + 1);
+      btn.dataset.senseIndex = String(i);
+      btn.setAttribute('aria-label', `第 ${i + 1} 個意思`);
+      btn.setAttribute('aria-pressed', i === idx ? 'true' : 'false');
+      if (i === idx) {
+        btn.setAttribute('aria-current', 'true');
+      }
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        switchSense(i, { focusActiveTab: true });
+      });
+      el['back-sense-tabs'].appendChild(btn);
+    }
+  }
+
+  if (el['back-sense-pos']) {
+    const posList = Array.isArray(sense.pos) ? sense.pos.filter(Boolean) : [];
+    renderPosChips(el['back-sense-pos'], posList);
+    el['back-sense-pos'].classList.toggle('hidden', posList.length === 0);
+  }
+
+  const hasExamples = Array.isArray(sense.lines) && sense.lines.length > 0;
+  const isRevealed = state.senseRevealed.has(idx) || !hasExamples;
+  if (isRevealed) {
+    state.senseRevealed.add(idx);
+    el['back-sense-reveal-btn']?.classList.add('hidden');
+    if (el['back-meaning']) {
+      el['back-meaning'].textContent = sense.zh;
+      el['back-meaning'].classList.remove('hidden');
+    }
+  } else {
+    if (el['back-sense-reveal-btn']) {
+      el['back-sense-reveal-btn'].textContent = '先看例句猜猜看，再點這裡看意思';
+      el['back-sense-reveal-btn'].classList.remove('hidden');
+    }
+    if (el['back-meaning']) {
+      el['back-meaning'].textContent = '';
+      el['back-meaning'].classList.add('hidden');
+    }
+  }
+
+  renderBackExample(word, { overrideLines: sense.lines });
+  const statesToApply = restoreLineStates || state.senseLineStates.get(idx) || null;
+  if (statesToApply) {
+    applyRestoredExampleStates(statesToApply);
+  }
+  applyTargetWordHighlights(word);
+
+  if (el['back-sense-next-wrap']) {
+    el['back-sense-next-wrap'].classList.toggle('hidden', idx >= total - 1);
+  }
+}
+
+function renderGeneralBackView(word, { hasValidSenses = false } = {}) {
+  state.targetHighlightSeq += 1;
+  el['front-sense-count']?.classList.add('hidden');
+  if (el['front-sense-count']) el['front-sense-count'].textContent = '';
+  el['back-sense-nav']?.classList.add('hidden');
+  if (el['back-sense-tabs']) el['back-sense-tabs'].innerHTML = '';
+  el['back-sense-pos']?.classList.add('hidden');
+  el['back-sense-reveal-btn']?.classList.add('hidden');
+  el['back-sense-next-wrap']?.classList.add('hidden');
+
+  el['back-pos']?.classList.remove('hidden');
+  renderPosChips(el['back-pos'], word.pos);
+
+  const showPending = shouldShowSensesPendingHint(word, {
+    mode: getCurrentMode(),
+    hasValidSenses,
+  });
+  el['back-senses-pending-hint']?.classList.toggle('hidden', !showPending);
+
+  if (el['back-meaning']) {
+    el['back-meaning'].textContent = word.meaning || '（尚未填寫解釋）';
+    el['back-meaning'].classList.remove('hidden');
+  }
+
+  renderBackExample(word);
+}
+
+function renderCardSenseOrGeneralBack(word, { preserveSenseState = null } = {}) {
+  const info = getCardSensesInfo(word);
+  state.activeSenses = info.multiSenses;
+  state.activeSensesSignature = info.signature;
+
+  let preserved = false;
+  if (info.multiSenses) {
+    const canPreserve = Boolean(
+      preserveSenseState
+      && (!preserveSenseState.cardId || preserveSenseState.cardId === word.id)
+      && (!preserveSenseState.contentKey || preserveSenseState.contentKey === computeWordContentKey(word))
+      && preserveSenseState.sensesSignature === info.signature
+      && Number.isInteger(preserveSenseState.senseIndex)
+      && preserveSenseState.senseIndex >= 0
+      && preserveSenseState.senseIndex < info.multiSenses.length
+    );
+    if (canPreserve) {
+      state.senseCardId = word.id;
+      state.senseIndex = preserveSenseState.senseIndex;
+      state.senseRevealed = new Set(preserveSenseState.senseRevealed || [0]);
+      state.senseRevealed.add(0);
+      state.senseLineStates = new Map(preserveSenseState.senseLineStates || []);
+      state.pendingSensesRefresh = false;
+      preserved = true;
+    } else {
+      resetSenseSessionState(word.id);
+    }
+    renderSenseBackView(word);
+  } else {
+    resetSenseSessionState(word.id);
+    renderGeneralBackView(word, { hasValidSenses: info.hasValidSenses });
+  }
+  return preserved;
+}
+
+function switchSense(nextIndex, { fromNextBtn = false, focusActiveTab = false } = {}) {
+  if (!state.activeSenses || state.activeSenses.length < 2) return;
+  if (nextIndex < 0 || nextIndex >= state.activeSenses.length) return;
+  const word = state.dueQueue[0];
   if (!word) return;
+
+  if (!fromNextBtn) {
+    state.lastSenseNextClickAt = 0;
+  }
+
+  if (nextIndex === state.senseIndex) {
+    if (focusActiveTab) {
+      const tabBtns = el['back-sense-tabs']?.querySelectorAll?.('.sense-tab-btn') || [];
+      tabBtns[nextIndex]?.focus?.();
+    }
+    return;
+  }
+
+  saveCurrentSenseLineStates();
+  stopAllAudio();
+  closeWordLookupPanel({ stopAudio: true });
+
+  state.senseIndex = nextIndex;
+  renderSenseBackView(word);
+
+  const backScroll = el['card-back']?.querySelector?.('.back-scroll');
+  if (backScroll) backScroll.scrollTop = 0;
+  if (el['card-back']) el['card-back'].scrollTop = 0;
+
+  if (fromNextBtn || focusActiveTab) {
+    const tabBtns = el['back-sense-tabs']?.querySelectorAll?.('.sense-tab-btn') || [];
+    const targetTab = tabBtns[nextIndex];
+    if (targetTab && typeof targetTab.focus === 'function') {
+      targetTab.focus();
+    } else {
+      el['back-sense-label']?.focus?.();
+    }
+  }
+}
+
+function handleRevealSenseMeaning() {
+  if (!state.activeSenses || state.activeSenses.length < 2) return;
+  const sense = state.activeSenses[state.senseIndex];
+  if (!sense) return;
+  state.senseRevealed.add(state.senseIndex);
+  el['back-sense-reveal-btn']?.classList.add('hidden');
+  if (el['back-meaning']) {
+    el['back-meaning'].textContent = sense.zh;
+    el['back-meaning'].classList.remove('hidden');
+    el['back-meaning'].focus?.();
+  }
+}
+
+function refreshCurrentCardSenses() {
+  if (getCurrentMode() !== 'github' || state.dueQueue.length === 0) return;
+  const currentWord = state.dueQueue[0];
+  if (!currentWord || state.renderedCardId !== currentWord.id) return;
+
+  const info = getCardSensesInfo(currentWord);
+  if (info.signature === state.activeSensesSignature) {
+    return;
+  }
+
+  const activeView = getActiveViewId();
+  const modalOpen = Boolean(el['settings-modal'] && !el['settings-modal'].classList.contains('hidden'));
+  const isUserBusy = state.lookupOpen || activeView !== 'review-view' || modalOpen;
+  if (isUserBusy) {
+    state.pendingSensesRefresh = true;
+    return;
+  }
+
+  // 保留已翻面的狀態，並從第 1 個意思重新顯示
+  stopAllAudio();
+  state.pendingSensesRefresh = false;
+  renderCardSenseOrGeneralBack(currentWord);
+  if (state.isFlipped) {
+    const backScroll = el['card-back']?.querySelector?.('.back-scroll');
+    if (backScroll) backScroll.scrollTop = 0;
+    if (el['card-back']) el['card-back'].scrollTop = 0;
+  }
+}
+
+function renderCardContent(word, { grow = false, preserveSenseState = null } = {}) {
+  if (!word) return false;
   state.renderedCardId = word.id;
   closeWordLookupPanel({ stopAudio: true });
   resetExampleTranslationUI();
@@ -2095,13 +2613,11 @@ function renderCardContent(word, { grow = false } = {}) {
   el['front-word'].textContent = word.word || '';
   renderPosChips(el['front-pos'], word.pos);
 
-  // 背面
+  // 背面（一次看一個意思 或 一般顯示）
   el['back-word'].textContent = word.word || '';
-  renderPosChips(el['back-pos'], word.pos);
   el['back-level'].textContent = `Lv. ${word.level}`;
-  el['back-meaning'].textContent = word.meaning || '（尚未填寫解釋）';
 
-  renderBackExample(word);
+  const sensePreserved = renderCardSenseOrGeneralBack(word, { preserveSenseState });
 
   if (word.similar && word.similar.trim()) {
     el['back-similar'].textContent = word.similar;
@@ -2130,11 +2646,11 @@ function renderCardContent(word, { grow = false } = {}) {
   const speechOk = isAnyPronunciationSupported();
   el['front-speak-btn'].classList.toggle('hidden', !speechOk);
   el['back-speak-word-btn'].classList.toggle('hidden', !speechOk);
-  el['back-speak-example-btn'].classList.toggle('hidden', !speechOk);
 
-  // 預先下載目前與接下來 3 張卡片的單字與例句錄音、以及例句拆句說明（非阻塞）
+  // 預先下載目前與接下來 3 張卡片的單字與每一行例句錄音、以及例句拆句說明（非阻塞）
   prefetchUpcomingAudio();
   prefetchUpcomingNotes();
+  return sensePreserved;
 }
 
 function resetCardScrollPositions() {
@@ -2158,6 +2674,7 @@ function renderCurrentCard(withEnterAnimation = false) {
 
   if (state.dueQueue.length === 0) {
     state.renderedCardId = null;
+    resetSenseSessionState(null);
     renderDoneView();
     return;
   }
@@ -2183,6 +2700,12 @@ function renderCurrentCard(withEnterAnimation = false) {
 function flipCard() {
   if (state.dueQueue.length === 0 || state.isAnimating) return;
   closeWordLookupPanel({ stopAudio: true });
+  stopAllAudio();
+  if (state.pendingSensesRefresh) {
+    state.pendingSensesRefresh = false;
+    renderCardSenseOrGeneralBack(state.dueQueue[0]);
+    state.pendingBackScrollReset = true;
+  }
   state.isFlipped = !state.isFlipped;
   el['card-front'].classList.toggle('hidden', state.isFlipped);
   el['card-back'].classList.toggle('hidden', !state.isFlipped);
@@ -2578,6 +3101,7 @@ async function syncNow({ silent = false, queueIfBusy = false } = {}) {
     updateSyncIndicator();
     refreshDueQueueAfterSync();
     refreshNotesManifestAndPrefetch(token);
+    refreshSensesInBackground(token);
 
     if (conflictedUndoWords.length > 0) {
       const names = conflictedUndoWords.map((c) => `「${c.word}」`).join('、');
@@ -2654,6 +3178,7 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
       state.lastLoadFailed = false;
       updateSyncIndicator();
       rebuildQueueFromWords();
+      refreshSensesInBackground(token);
       if (!isBrowserOffline()) {
         syncNow({ silent: true, queueIfBusy: true });
       }
@@ -2722,6 +3247,17 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
     saveMeta(state.meta);
 
     if (commitTokenOnSuccess) {
+      const prevToken = getToken();
+      if (prevToken && prevToken !== token) {
+        await Promise.all([
+          notesManager.clearCache().catch(() => {}),
+          sensesManager.clearCache().catch(() => {}),
+        ]);
+        if (reqId !== modeLoadSeq || loadTokenEpoch !== state.tokenEpoch) {
+          return false;
+        }
+        resetSenseSessionState(null);
+      }
       saveToken(token);
     }
     state.pending = loadPendingChanges('github');
@@ -2735,6 +3271,7 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
     updateSyncIndicator();
     rebuildQueueFromWords();
     refreshNotesManifestAndPrefetch(token);
+    refreshSensesInBackground(token);
 
     if (conflictedUndoWords.length > 0) {
       const names = conflictedUndoWords.map((c) => `「${c.word}」`).join('、');
@@ -2767,6 +3304,7 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
       state.lastLoadFailed = false;
       updateSyncIndicator('error', '離線快取');
       rebuildQueueFromWords();
+      refreshSensesInBackground(token);
       showToast(`無法連線 GitHub，已載入本機快取（${err.message}）`, 4200);
       return true;
     }
@@ -2851,15 +3389,23 @@ async function saveTokenFromSettings(token) {
     }
 
     // 驗證成功：接管並使較早的讀取作廢
+    const prevToken = getToken();
+    const tokenChanged = Boolean(prevToken && prevToken !== token);
+    if (tokenChanged) {
+      await Promise.all([
+        notesManager.clearCache().catch(() => {}),
+        sensesManager.clearCache().catch(() => {}),
+      ]);
+      if (!isSaveStillValid()) {
+        return false;
+      }
+      resetSenseSessionState(null);
+    }
     modeLoadSeq += 1;
     state.activeModeLoad = null;
     state.pendingInitialGithubReload = false;
 
-    const prevToken = getToken();
     saveToken(token);
-    if (prevToken && prevToken !== token) {
-      notesManager.clearCache().catch(() => {});
-    }
     saveCachedWords(words, 'github');
     state.meta.lastSyncAt = new Date().toISOString();
     state.meta.mode = 'github';
@@ -2875,6 +3421,7 @@ async function saveTokenFromSettings(token) {
     updateSyncIndicator();
     rebuildQueueFromWords();
     refreshNotesManifestAndPrefetch(token);
+    refreshSensesInBackground(token);
 
     if (conflictedUndoWords.length > 0) {
       const names = conflictedUndoWords.map((c) => `「${c.word}」`).join('、');
@@ -3076,6 +3623,7 @@ async function exitDemoMode() {
         state.lastLoadFailed = false;
         updateSyncIndicator('error', '離線快取');
         rebuildQueueFromWords();
+        refreshSensesInBackground(token);
         showToast('目前離線，已載入本機快取單字庫', 3500);
         return true;
       }
@@ -3670,6 +4218,7 @@ function clearEditSessionState() {
   applyAutofillStateToDom(state.editAutofillState);
   state.editingWordId = null;
   state.editingOriginalSnapshot = null;
+  state.editReturnSenseState = null;
   state.wordFormMode = 'add';
   state.editReturnTarget = 'today';
   hideDiscardBanner();
@@ -3974,6 +4523,7 @@ function clearQuickAddSessionState() {
   state.quickAddReturnCardId = null;
   state.quickAddReturnScrollTop = 0;
   state.quickAddReturnExampleStates = null;
+  state.quickAddReturnSenseState = null;
   state.quickAddOriginalSnapshot = null;
   state.wordFormMode = 'add';
   hideDiscardBanner();
@@ -3981,17 +4531,46 @@ function clearQuickAddSessionState() {
   clearWordFormError();
 }
 
+function snapshotSenseSessionState(word = state.dueQueue[0]) {
+  if (!state.activeSenses || state.activeSenses.length < 2 || !word) return null;
+  saveCurrentSenseLineStates();
+  const clonedLines = new Map();
+  for (const [k, v] of state.senseLineStates.entries()) {
+    clonedLines.set(k, v.map((item) => ({
+      ...item,
+      translationResult: item.translationResult ? { ...item.translationResult } : null,
+    })));
+  }
+  return {
+    cardId: word.id,
+    contentKey: computeWordContentKey(word),
+    sensesSignature: state.activeSensesSignature,
+    senseIndex: state.senseIndex,
+    senseRevealed: new Set(state.senseRevealed),
+    senseLineStates: clonedLines,
+  };
+}
+
+function captureTodayReturnSnapshotIfOnReview() {
+  if (getActiveViewId() !== 'review-view') return;
+  const currentWord = state.dueQueue[0];
+  if (!currentWord || state.renderedCardId !== currentWord.id) return;
+  const backScroll = el['card-back']?.querySelector?.('.back-scroll');
+  state.todayReturnSnapshot = {
+    cardId: currentWord.id,
+    contentKey: computeWordContentKey(currentWord),
+    scrollTop: backScroll ? (backScroll.scrollTop || 0) : 0,
+    exampleStates: captureCurrentExampleLineStates(),
+    senseState: snapshotSenseSessionState(currentWord),
+  };
+}
+
 function openQuickAddView({ word = '', pos = [], meaning = '', example = '' } = {}) {
   const currentCard = state.dueQueue[0];
   const backScroll = el['card-back']?.querySelector?.('.back-scroll');
   const savedScrollTop = backScroll ? (backScroll.scrollTop || 0) : 0;
-  const savedExampleStates = state.lookupExampleLines.map((lineObj) => ({
-    rawLine: lineObj.rawLine,
-    isSplit: Boolean(lineObj.isSplit),
-    grammarOpen: Boolean(lineObj.grammarOpen),
-    translationOpen: Boolean(lineObj.translationOpen),
-    translationResult: lineObj.translationResult ? { ...lineObj.translationResult } : null,
-  }));
+  const savedExampleStates = captureCurrentExampleLineStates();
+  const savedSenseState = snapshotSenseSessionState(currentCard);
 
   closeWordLookupPanel({ stopAudio: true });
   stopAllAudio();
@@ -4004,6 +4583,7 @@ function openQuickAddView({ word = '', pos = [], meaning = '', example = '' } = 
   state.quickAddReturnCardId = currentCard ? currentCard.id : null;
   state.quickAddReturnScrollTop = savedScrollTop;
   state.quickAddReturnExampleStates = savedExampleStates;
+  state.quickAddReturnSenseState = savedSenseState;
 
   const normalizedPos = normalizePosList(pos);
   state.quickAddOriginalSnapshot = {
@@ -4055,6 +4635,7 @@ function openSearchView() {
     showDiscardBanner('search');
     return;
   }
+  captureTodayReturnSnapshotIfOnReview();
   if (activeView === 'word-form-view' && state.wordFormMode === 'add') {
     syncAddDraftFromDom();
     cancelActiveAutofill();
@@ -4110,6 +4691,7 @@ function openAddView() {
     showDiscardBanner('add');
     return;
   }
+  captureTodayReturnSnapshotIfOnReview();
   stopAllAudio();
   enterAddMode();
 }
@@ -4121,6 +4703,15 @@ function openEditViewForWord(wordId, { returnTo = 'today' } = {}) {
 
   if (returnTo === 'search') {
     saveSearchScrollPosition();
+    state.editReturnSenseState = null;
+  } else {
+    const backScroll = el['card-back']?.querySelector?.('.back-scroll');
+    state.editReturnSenseState = {
+      cardId: latest.id,
+      scrollTop: backScroll ? (backScroll.scrollTop || 0) : 0,
+      exampleStates: captureCurrentExampleLineStates(),
+      senseState: snapshotSenseSessionState(latest),
+    };
   }
   if (getActiveViewId() === 'word-form-view' && state.wordFormMode === 'add') {
     syncAddDraftFromDom();
@@ -4287,14 +4878,25 @@ function applyRestoredExampleStates(savedStates) {
       renderExampleLineGrammar(lineObj);
     }
     if (saved.translationOpen) {
-      lineObj.translationOpen = true;
+      let resolved = null;
       if (lineObj.note && lineObj.note.zh) {
-        lineObj.translationResult = { ok: true, text: lineObj.note.zh, isMachine: false };
+        resolved = { ok: true, text: lineObj.note.zh, isMachine: false };
       } else if (saved.translationResult) {
-        lineObj.translationResult = { ...saved.translationResult };
+        resolved = { ...saved.translationResult };
+      } else {
+        const cached = getCachedExampleTranslation(lineObj.rawLine);
+        if (typeof cached === 'string' && cached.trim()) {
+          resolved = { ok: true, text: cached, isMachine: true };
+        }
       }
-      if (lineObj.translationResult) {
+      if (resolved) {
+        lineObj.translationOpen = true;
+        lineObj.translationResult = resolved;
         renderExampleLineTranslation(lineObj, { result: lineObj.translationResult });
+      } else {
+        lineObj.translationOpen = false;
+        lineObj.translationResult = null;
+        renderExampleLineTranslation(lineObj);
       }
     }
     renderExampleLineActions(lineObj, lineIndex);
@@ -4305,6 +4907,7 @@ function restoreReviewView({
   preferBackForWordId = null,
   restoreBackScrollTop = null,
   restoreExampleStates = null,
+  restoreSenseState = null,
 } = {}) {
   state.reviewInputGuardUntil = Date.now() + REVIEW_INPUT_GUARD_MS;
 
@@ -4336,12 +4939,34 @@ function restoreReviewView({
   const expectedId = preferBackForWordId || state.renderedCardId;
   const cardChanged = !expectedId || currentWord.id !== expectedId;
 
+  const todaySnap = state.todayReturnSnapshot;
+  state.todayReturnSnapshot = null;
+  let effectiveSenseState = restoreSenseState;
+  let effectiveExampleStates = restoreExampleStates;
+  let effectiveScrollTop = restoreBackScrollTop;
+  if (
+    !cardChanged
+    && effectiveSenseState === null
+    && effectiveExampleStates === null
+    && todaySnap
+    && todaySnap.cardId === currentWord.id
+    && todaySnap.contentKey === computeWordContentKey(currentWord)
+  ) {
+    effectiveSenseState = todaySnap.senseState;
+    effectiveExampleStates = todaySnap.exampleStates;
+    if (effectiveScrollTop === null) {
+      effectiveScrollTop = todaySnap.scrollTop;
+    }
+  }
+
   const card = el.flashcard;
   card.classList.remove('anim-enter', 'anim-flip', 'anim-exit-left', 'anim-exit-right');
   card.style.transform = '';
   card.style.opacity = '';
 
-  renderCardContent(currentWord);
+  const sensePreserved = renderCardContent(currentWord, {
+    preserveSenseState: !cardChanged ? effectiveSenseState : null,
+  });
 
   if (cardChanged) {
     state.isFlipped = false;
@@ -4349,20 +4974,22 @@ function restoreReviewView({
     state.isFlipped = true;
   }
 
-  if (!cardChanged && state.isFlipped && restoreExampleStates) {
-    applyRestoredExampleStates(restoreExampleStates);
+  const sensesChangedWhileAway = Boolean(!cardChanged && effectiveSenseState && !sensePreserved);
+
+  if (!cardChanged && state.isFlipped && effectiveExampleStates && !state.activeSenses && !effectiveSenseState) {
+    applyRestoredExampleStates(effectiveExampleStates);
   }
 
   el['card-front'].classList.toggle('hidden', state.isFlipped);
   el['card-back'].classList.toggle('hidden', !state.isFlipped);
   showView('review-view');
-  if (cardChanged) {
+  if (cardChanged || sensesChangedWhileAway) {
     resetCardScrollPositions();
-  } else if (restoreBackScrollTop !== null && state.isFlipped) {
+  } else if (effectiveScrollTop !== null && state.isFlipped) {
     const backScroll = el['card-back']?.querySelector?.('.back-scroll');
     if (backScroll) {
       void backScroll.offsetHeight;
-      backScroll.scrollTop = restoreBackScrollTop;
+      backScroll.scrollTop = effectiveScrollTop;
     }
   }
   updateSkyState('review-view');
@@ -4372,19 +4999,29 @@ function restoreReviewView({
 
 function returnToCardBack() {
   const editedId = state.editingWordId;
+  const savedEditSenseState = state.editReturnSenseState && state.editReturnSenseState.cardId === editedId
+    ? state.editReturnSenseState
+    : null;
   clearEditSessionState();
-  restoreReviewView({ preferBackForWordId: editedId });
+  restoreReviewView({
+    preferBackForWordId: editedId,
+    restoreBackScrollTop: savedEditSenseState ? savedEditSenseState.scrollTop : null,
+    restoreExampleStates: savedEditSenseState ? savedEditSenseState.exampleStates : null,
+    restoreSenseState: savedEditSenseState ? savedEditSenseState.senseState : null,
+  });
 }
 
 function returnFromQuickAdd() {
   const returnCardId = state.quickAddReturnCardId;
   const savedScrollTop = state.quickAddReturnScrollTop;
   const savedExampleStates = state.quickAddReturnExampleStates;
+  const savedSenseState = state.quickAddReturnSenseState;
   clearQuickAddSessionState();
   restoreReviewView({
     preferBackForWordId: returnCardId,
     restoreBackScrollTop: savedScrollTop,
     restoreExampleStates: savedExampleStates,
+    restoreSenseState: savedSenseState,
   });
 }
 
@@ -4623,15 +5260,49 @@ function handleWordFormSubmit(e) {
   }
 }
 
-function speakWithButtonFeedback(text, buttonEl) {
+function clearSpeakingButtonState() {
+  if (state.activeSpeakBtn) {
+    state.activeSpeakBtn.classList?.remove('speaking');
+    if (state.activeSpeakBtn.classList?.contains('example-speak-btn')) {
+      state.activeSpeakBtn.setAttribute('aria-pressed', 'false');
+    }
+    state.activeSpeakBtn = null;
+  }
+  state.speakingLineIndex = null;
+}
+
+function speakWithButtonFeedback(text, buttonEl, { lineIndex = null } = {}) {
   if (!text) return;
+  const seq = ++state.speakFeedbackSeq;
+  clearSpeakingButtonState();
   audioManager.speak(text, {
     lang: state.settings.accent,
     rate: state.settings.rate,
     token: getToken(),
     mode: getCurrentMode(),
-    onStart: () => buttonEl?.classList.add('speaking'),
-    onEnd: () => buttonEl?.classList.remove('speaking'),
+    onStart: () => {
+      if (seq !== state.speakFeedbackSeq) return;
+      clearSpeakingButtonState();
+      const targetBtn = lineIndex !== null
+        ? (state.lookupExampleLines[lineIndex]?.speakBtn || buttonEl)
+        : buttonEl;
+      state.activeSpeakBtn = targetBtn || null;
+      state.speakingLineIndex = lineIndex;
+      targetBtn?.classList?.add('speaking');
+      if (targetBtn?.classList?.contains('example-speak-btn')) {
+        targetBtn.setAttribute('aria-pressed', 'true');
+      }
+    },
+    onEnd: () => {
+      if (seq === state.speakFeedbackSeq) {
+        clearSpeakingButtonState();
+      } else {
+        buttonEl?.classList?.remove('speaking');
+        if (buttonEl?.classList?.contains('example-speak-btn')) {
+          buttonEl.setAttribute('aria-pressed', 'false');
+        }
+      }
+    },
   });
 }
 
@@ -4789,6 +5460,8 @@ function bindEvents() {
   // 卡片翻面、發音與編輯
   el.flashcard.addEventListener('click', (e) => {
     if (e.target.closest('button')) return;
+    if (e.target.closest('.example-line-sentence, .example-text')) return;
+    if (Date.now() < state.suppressCardFlipUntil) return;
     const selection = window.getSelection?.().toString();
     if (selection) return;
     flipCard();
@@ -4823,12 +5496,6 @@ function bindEvents() {
     e.stopPropagation();
     const word = state.dueQueue[0];
     if (word) speakWithButtonFeedback(word.word, el['back-speak-word-btn']);
-  });
-
-  el['back-speak-example-btn'].addEventListener('click', (e) => {
-    e.stopPropagation();
-    const word = state.dueQueue[0];
-    if (word && word.example) speakWithButtonFeedback(word.example, el['back-speak-example-btn']);
   });
 
   if (el['back-translate-example-btn']) {
@@ -5060,6 +5727,8 @@ function bindEvents() {
     stopAllAudio();
     audioManager.clearCache().catch(() => {});
     notesManager.clearCache().catch(() => {});
+    sensesManager.clearCache().catch(() => {});
+    resetSenseSessionState(null);
     resetExampleTranslationUI();
     cancelActiveAutofill();
     state.editAutofillState = createEmptyAutofillState();
@@ -5084,6 +5753,30 @@ function bindEvents() {
     showView('setup-view');
     showToast('已清除本機權杖');
   });
+
+  if (el['back-sense-reveal-btn']) {
+    el['back-sense-reveal-btn'].addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.lastSenseNextClickAt = 0;
+      state.suppressCardFlipUntil = Date.now() + SENSE_DOUBLE_CLICK_GUARD_MS;
+      handleRevealSenseMeaning();
+    });
+  }
+  if (el['back-sense-next-btn']) {
+    el['back-sense-next-btn'].addEventListener('click', (e) => {
+      e.stopPropagation();
+      const now = Date.now();
+      if (now - state.lastSenseNextClickAt < SENSE_DOUBLE_CLICK_GUARD_MS) {
+        state.suppressCardFlipUntil = now + SENSE_DOUBLE_CLICK_GUARD_MS;
+        return;
+      }
+      state.lastSenseNextClickAt = now;
+      state.suppressCardFlipUntil = now + SENSE_DOUBLE_CLICK_GUARD_MS;
+      if (state.activeSenses && state.senseIndex < state.activeSenses.length - 1) {
+        switchSense(state.senseIndex + 1, { fromNextBtn: true });
+      }
+    });
+  }
 
   if (el['lookup-close-btn']) {
     el['lookup-close-btn'].addEventListener('click', (e) => {
@@ -5153,7 +5846,7 @@ function bindEvents() {
     const target = e.target;
     const inLookupOrExample = Boolean(
       state.lookupOpen
-      || (target && typeof target.closest === 'function' && target.closest('.lookup-panel, .example-text, .example-notes-bar, .example-grammar-box')),
+      || (target && typeof target.closest === 'function' && target.closest('.lookup-panel, .example-text, .example-notes-bar, .example-grammar-box, .sense-nav, .sense-next-wrap, .sense-reveal-btn')),
     );
 
     if (e.key === ' ' || e.key === 'Enter') {

@@ -12,7 +12,7 @@
 import { DATA_OWNER, DATA_REPO } from './github.js';
 import { computeAudioHash, normalizeAudioText } from './audio.js';
 import { normalizeDictKey } from './autofill.js';
-import { splitExampleRawLines, tokenizeExampleLine } from './word-lookup.js';
+import { extractExampleSentenceLines, tokenizeExampleLine } from './word-lookup.js';
 
 export const NOTES_IDB_NAME = 'vocab_app_notes_v1';
 export const NOTES_IDB_VERSION = 1;
@@ -625,6 +625,8 @@ export function createSentenceNotesManager({
   let epoch = 0;
   let manifestLoaded = false;
   let manifestMap = new Map(); // prefix (e.g. "a3") -> remote sha
+  let inFlightManifest = null; // { epoch, token, promise }
+  let clearPromise = Promise.resolve();
   const memoryShards = new Map(); // prefix -> { sha, items }
   const inFlightShards = new Map(); // prefix -> Promise
 
@@ -639,36 +641,55 @@ export function createSentenceNotesManager({
   async function refreshManifest(token) {
     if (!token || isOffline()) return { ok: false, reason: 'skipped' };
     const myEpoch = epoch;
-    const res = await fetchJsonWithTimeout(
-      `${API_BASE}/contents/notes`,
-      buildReadHeaders(token, false),
-      { fetchImpl, timeoutMs },
-    );
+    await clearPromise;
     if (myEpoch !== epoch) {
       return { ok: false, reason: 'stale' };
     }
-    if (res.reason === 'not_found') {
-      manifestLoaded = true;
-      manifestMap = new Map();
-      return { ok: true, empty: true };
-    }
-    if (!res.ok || !Array.isArray(res.data)) {
-      return { ok: false, reason: res.reason };
+    if (inFlightManifest && inFlightManifest.epoch === myEpoch && inFlightManifest.token === token) {
+      return inFlightManifest.promise;
     }
 
-    const nextMap = new Map();
-    for (const entry of res.data) {
-      if (!entry || typeof entry !== 'object') continue;
-      const name = typeof entry.name === 'string' ? entry.name.toLowerCase() : '';
-      const sha = typeof entry.sha === 'string' ? entry.sha : '';
-      const m = name.match(/^([0-9a-f]{2})\.json$/);
-      if (m && sha) {
-        nextMap.set(m[1], sha);
+    const promise = (async () => {
+      try {
+        const res = await fetchJsonWithTimeout(
+          `${API_BASE}/contents/notes`,
+          buildReadHeaders(token, false),
+          { fetchImpl, timeoutMs },
+        );
+        if (myEpoch !== epoch) {
+          return { ok: false, reason: 'stale' };
+        }
+        if (res.reason === 'not_found') {
+          manifestLoaded = true;
+          manifestMap = new Map();
+          return { ok: true, empty: true };
+        }
+        if (!res.ok || !Array.isArray(res.data)) {
+          return { ok: false, reason: res.reason };
+        }
+
+        const nextMap = new Map();
+        for (const entry of res.data) {
+          if (!entry || typeof entry !== 'object') continue;
+          const name = typeof entry.name === 'string' ? entry.name.toLowerCase() : '';
+          const sha = typeof entry.sha === 'string' ? entry.sha : '';
+          const m = name.match(/^([0-9a-f]{2})\.json$/);
+          if (m && sha) {
+            nextMap.set(m[1], sha);
+          }
+        }
+        manifestLoaded = true;
+        manifestMap = nextMap;
+        return { ok: true, count: nextMap.size };
+      } finally {
+        if (inFlightManifest && inFlightManifest.epoch === myEpoch && inFlightManifest.promise === promise) {
+          inFlightManifest = null;
+        }
       }
-    }
-    manifestLoaded = true;
-    manifestMap = nextMap;
-    return { ok: true, count: nextMap.size };
+    })();
+
+    inFlightManifest = { epoch: myEpoch, token, promise };
+    return promise;
   }
 
   async function loadShard(prefix, token) {
@@ -676,6 +697,9 @@ export function createSentenceNotesManager({
     if (!/^[0-9a-f]{2}$/.test(cleanPrefix)) return null;
 
     const myEpoch = epoch;
+    await clearPromise;
+    if (myEpoch !== epoch) return null;
+
     const remoteSha = manifestLoaded ? (manifestMap.get(cleanPrefix) || null) : null;
 
     // 1. 檢查記憶體快取
@@ -695,8 +719,8 @@ export function createSentenceNotesManager({
       return null;
     }
 
-    // 4. 若本機已有快取且 sha 沒變（或目前離線／無權杖）-> 直接用快取，不重讀
-    if (cached && ((remoteSha && cached.sha === remoteSha) || isOffline() || !token)) {
+    // 4. 若本機已有快取且 sha 沒變（或清單未取得／離線／無權杖）-> 直接用快取，不重讀
+    if (cached && ((remoteSha && cached.sha === remoteSha) || !manifestLoaded || isOffline() || !token)) {
       return cached.items;
     }
 
@@ -705,8 +729,7 @@ export function createSentenceNotesManager({
       return cached ? cached.items : null;
     }
 
-    // 5. 若目錄尚未載入但已有快取且尚未比對過 sha：仍先回傳快取或去抓
-    // 避免同一分檔同時發出重複請求
+    // 5. 避免同一分檔同時發出重複請求
     const inflightKey = `${myEpoch}:${cleanPrefix}:${remoteSha || ''}`;
     if (inFlightShards.has(inflightKey)) {
       return inFlightShards.get(inflightKey);
@@ -782,15 +805,20 @@ export function createSentenceNotesManager({
 
   /**
    * 預先讀取目前與接下來幾張卡片的例句說明（不阻塞畫面）。
-   * 先讀本機保存並立刻回呼顯示，再於背景向 GitHub 檢查更新（PR #20 #3）。
+   * 階段一：先讀本機保存並立刻回呼顯示（不等網路逾時）。
+   * 階段二：先讀到說明清單（manifest）再決定要重讀哪些分檔；沒變的分檔不重讀（T-012 #13）。
+   *         若清單失敗（403/500/逾時），本機沒有的分檔仍照抓，本機已有的不重讀（PR #22 #5）。
    */
   async function prefetchCards(cards, { token = '', mode = 'github', onUpdated = null } = {}) {
     if (mode === 'demo' || !Array.isArray(cards) || cards.length === 0) return;
     const myEpoch = epoch;
+    await clearPromise;
+    if (myEpoch !== epoch) return;
+
     const prefixes = new Set();
     for (const card of cards.slice(0, NOTES_PREFETCH_CARDS)) {
       if (!card || !card.example) continue;
-      for (const line of splitExampleRawLines(card.example)) {
+      for (const line of extractExampleSentenceLines(card.example)) {
         const hash = computeSentenceLineHash(line);
         if (hash) prefixes.add(hash.slice(0, 2));
       }
@@ -822,9 +850,18 @@ export function createSentenceNotesManager({
       onUpdated();
     }
 
-    // 階段二：背景檢查遠端更新（不阻塞階段一已顯示的本機說明）
+    // 階段二：先取得說明目錄清單（manifest）再決定要重讀哪些分檔，沒變的分檔絕不重讀；
+    // 若清單失敗，僅抓取本機尚無快取的分檔，保留本機已有的分檔不重讀
     if (!token || isOffline()) return;
-    await Promise.all(prefixList.map((p) => loadShard(p, token)));
+    if (!manifestLoaded) {
+      await refreshManifest(token);
+      if (myEpoch !== epoch) return;
+    }
+    const targetPrefixes = manifestLoaded
+      ? prefixList
+      : prefixList.filter((p) => !memoryShards.has(p));
+    if (targetPrefixes.length === 0) return;
+    await Promise.all(targetPrefixes.map((p) => loadShard(p, token)));
     if (myEpoch === epoch && typeof onUpdated === 'function') {
       onUpdated();
     }
@@ -837,9 +874,12 @@ export function createSentenceNotesManager({
     epoch += 1;
     manifestLoaded = false;
     manifestMap = new Map();
+    inFlightManifest = null;
     memoryShards.clear();
     inFlightShards.clear();
-    await store.clearAll();
+    const pending = store.clearAll().catch(() => {});
+    clearPromise = pending;
+    await pending;
   }
 
   return {
