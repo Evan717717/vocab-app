@@ -5,22 +5,22 @@
 - 專案根目錄：GitHub `Evan717717/vocab-app`（公開）
 - 資料 repo：`Evan717717/vocab-data`（Private）
 - 正式規格：docs/SPEC.md
-- 目前階段：T-014 複審通過（PR #26 `b9be095`），等 Evan 同意合併
-- 更新時間：2026-12-24T10:13+08:00
+- 目前階段：T-015 待 Antigravity 實作
+- 更新時間：2026-12-24T13:35+08:00
 - 協調方式：改由 Claude Projects 的協調者（coordinator）帶多個討論串（threads）；開場簡報見 .ai/handoffs/H-003.md
 
 ## 寫入持有人
 
-- 狀態：目前沒有 AI 在寫；T-015 規格已確認，等 T-014 上線後發出
-- 基準：`origin/claude/project-thread-bbk9v2` 最新版（程式同 main `1fceb00`）
-- 最後寫入：PM（Claude），新增 T-015
+- 狀態：T-015 交給 Antigravity（Gemini），只寫 `task/T-015`
+- 基準：`origin/claude/project-thread-bbk9v2` 最新版（程式同 main `f7fd689`）
+- 最後寫入：PM（Claude），T-014 上線並發出 T-015
 
 ## 當前焦點
 
-- 目前任務：.ai/tasks/T-014.md
-- 最新交接：.ai/handoffs/H-017.md（T-013 卡片背面記憶小圖＋連按「看下一個意思」修正）
-- 待使用者：實機驗收 T-001 AC-04、T-002 AC-09、T-003 AC-20 與 AC-21、T-004 AC-10、T-005 AC-14、T-006 AC-12、T-007 AC-13、T-008 AC-16、T-009 AC-06、T-010 AC-15、T-011 AC-14、T-012 AC-21、T-013 AC-15（合併上線後）；確認 33 組重複（vocab-data/IMPORT-REPORT.md）
-- 下一個具體動作：Evan 同意後合併 T-014，啟用凌晨處理回報，再發 T-015
+- 目前任務：.ai/tasks/T-015.md
+- 最新交接：.ai/handoffs/H-018.md（T-014 圈選回報與逐項合併）
+- 待使用者：實機驗收 T-001 AC-04、T-002 AC-09、T-003 AC-20 與 AC-21、T-004 AC-10、T-005 AC-14、T-006 AC-12、T-007 AC-13、T-008 AC-16、T-009 AC-06、T-010 AC-15、T-011 AC-14、T-012 AC-21、T-013 AC-15、T-014 AC-20；確認 33 組重複（vocab-data/IMPORT-REPORT.md）
+- 下一個具體動作：Antigravity 完成 T-015，開 PR 到 main，由 PM 審查。凌晨處理回報已啟用
 
 ## 任務索引
 
@@ -39,5 +39,5 @@
 | T-011 | 拆句子與例句文法說明 | 已合併上線，AC-14 待實機驗收 | PR #20 | .ai/tasks/T-011.md |
 | T-012 | 一次看一個意思，每一句例句各自能唸 | 已合併上線，AC-21 待實機驗收 | PR #22 | .ai/tasks/T-012.md |
 | T-013 | 卡片背面記憶小圖，並修正連按「看下一個意思」 | 已合併上線，AC-15 待實機驗收 | PR #24 | .ai/tasks/T-013.md |
-| T-014 | 在卡片上圈選問題並回報；修正內容與複習紀錄不互相蓋掉 | 審查通過，待 Evan 同意合併 | PR #26 | .ai/tasks/T-014.md |
-| T-015 | 翻到背面先看例句，點了才顯示解釋 | READY（等 T-014 上線） | 待發 | .ai/tasks/T-015.md |
+| T-014 | 在卡片上圈選問題並回報；修正內容與複習紀錄不互相蓋掉 | 已合併上線，AC-20 待實機驗收 | PR #26 | .ai/tasks/T-014.md |
+| T-015 | 翻到背面先看例句，點了才顯示解釋 | READY | Antigravity | .ai/tasks/T-015.md |

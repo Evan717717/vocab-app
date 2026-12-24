@@ -3113,10 +3113,6 @@ textarea:focus-visible {
     drop-shadow(-2px 0 0 #ffffff)
     drop-shadow(0 2px 0 #ffffff)
     drop-shadow(0 -2px 0 #ffffff)
-    drop-shadow(1.4px 1.4px 0 #ffffff)
-    drop-shadow(-1.4px 1.4px 0 #ffffff)
-    drop-shadow(1.4px -1.4px 0 #ffffff)
-    drop-shadow(-1.4px -1.4px 0 #ffffff)
     drop-shadow(0 1px 2px rgba(0, 0, 0, 0.14));
 }
 
@@ -3151,10 +3147,500 @@ textarea:focus-visible {
   }
 
   .app-shell[data-lookup-open="true"] .plant-stage-back.has-pics .back-pic-img {
+    width: 36px;
+    height: 36px;
+    max-width: 36px;
     max-height: 36px;
-    width: auto;
+    flex: 0 0 36px;
+  }
+
+  .app-shell[data-lookup-open="true"] .plant-stage-back.has-pics[data-pic-count="2"] .back-pic-img {
+    width: 32px;
+    height: 32px;
+    max-width: 32px;
+    max-height: 32px;
+    flex: 0 0 32px;
   }
 }
+
+/* ---------- T-014：卡片背面回報按鈕、已回報標示與獨立回報頁 ---------- */
+
+.report-pill-btn {
+  padding: 0 10px;
+}
+
+@media (max-width: 360px) {
+  .back-header {
+    gap: 6px;
+    padding: 10px 12px 8px;
+  }
+
+  .back-header-actions {
+    gap: 2px;
+  }
+
+  .back-header-actions .edit-pill-btn {
+    padding: 0 8px;
+    font-size: 0.8125rem;
+  }
+
+  .back-word {
+    font-size: 1.4rem;
+  }
+}
+
+.back-reported-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  margin-bottom: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--mark-bg);
+  color: var(--mark-text);
+  border: 1px solid rgba(184, 134, 11, 0.45);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+@media (prefers-color-scheme: dark) {
+  .back-reported-badge {
+    border-color: rgba(255, 226, 122, 0.45);
+  }
+}
+
+.report-view {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.report-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.report-title {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.report-cancel-btn {
+  flex: none;
+  width: auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+  touch-action: manipulation;
+}
+
+.report-instruction {
+  flex: none;
+  margin: 0;
+  padding: 8px 16px 10px;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--sub);
+  background: var(--soft);
+  border-bottom: 1px solid var(--line);
+}
+
+.report-view .discard-banner {
+  flex: none;
+  margin: 10px 16px 0;
+}
+
+.report-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 12px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.report-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.report-block {
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.report-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.report-section-title {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--sub);
+  line-height: 1.3;
+}
+
+.report-section-action-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  margin: -8px -4px -8px 0;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+.report-section-action-btn[aria-pressed="true"] {
+  background: #ffe27a;
+  color: #16302a;
+  border-color: #9a7000;
+}
+
+.report-collapse-hint {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--sub);
+  line-height: 1.4;
+}
+
+.report-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.report-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 2px;
+  line-height: 1.6;
+  font-size: 1rem;
+  color: var(--ink);
+}
+
+.report-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1.5px solid var(--line);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.report-seg-btn[aria-pressed="true"] {
+  background: #ffe27a;
+  color: #16302a;
+  border-color: #9a7000;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+  font-weight: 700;
+}
+
+.report-sep {
+  display: inline;
+  color: var(--sub);
+  font-size: 0.95rem;
+  white-space: pre-wrap;
+  padding: 0 1px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.report-chips-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.report-pics-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.report-pic-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 72px;
+  min-height: 72px;
+  padding: 8px;
+  border-radius: 12px;
+  border: 2px solid var(--line);
+  background: var(--soft);
+  color: var(--ink);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.report-pic-btn[aria-pressed="true"] {
+  background: #ffe27a;
+  color: #16302a;
+  border-color: #9a7000;
+  box-shadow: inset 0 -3px 0 #9a7000;
+}
+
+.report-pic-img {
+  width: 52px;
+  height: 52px;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.report-pic-mark {
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.report-notes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.report-note-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1.5px solid var(--line);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  touch-action: manipulation;
+}
+
+.report-note-btn[aria-pressed="true"] {
+  background: #ffe27a;
+  color: #16302a;
+  border-color: #9a7000;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+  font-weight: 600;
+}
+
+.report-note-badge {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--sub);
+  text-decoration: none;
+}
+
+.report-note-btn[aria-pressed="true"] .report-note-badge {
+  color: #5c4300;
+}
+
+.report-kinds-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.report-kind-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1.5px solid var(--line);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.report-kind-chip[aria-pressed="true"] {
+  background: #ffe27a;
+  color: #16302a;
+  border-color: #9a7000;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+}
+
+.report-comment-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.report-comment-count {
+  font-size: 0.8125rem;
+  color: var(--sub);
+}
+
+.report-comment-input {
+  width: 100%;
+  font-size: 16px;
+  line-height: 1.5;
+  min-height: 84px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.report-footer {
+  flex: none;
+  padding: 10px 16px calc(10px + var(--safe-bottom));
+  border-top: 1px solid var(--line);
+  background: var(--sheet);
+}
+
+.report-submit-btn {
+  width: 100%;
+  min-height: 48px;
+  touch-action: manipulation;
+}
+
+.report-submit-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+@media (prefers-color-scheme: dark) {
+  .report-seg-btn[aria-pressed="true"],
+  .report-pic-btn[aria-pressed="true"],
+  .report-note-btn[aria-pressed="true"],
+  .report-kind-chip[aria-pressed="true"],
+  .report-section-action-btn[aria-pressed="true"] {
+    background: #f5d35e;
+    color: #142a2d;
+    border-color: #ffe88a;
+  }
+
+  .report-pic-btn[aria-pressed="true"] {
+    box-shadow: inset 0 -3px 0 #ffe88a;
+  }
+
+  .report-note-btn[aria-pressed="true"] .report-note-badge {
+    color: #2c2400;
+  }
+}
+
+@media (max-height: 460px) {
+  /* 鍵盤打開時壓縮標題列與頁尾間距，確保輸入框與送出按鈕都捲得到、按得到 */
+  .report-header {
+    padding: 8px 14px 6px;
+  }
+
+  .report-instruction {
+    padding: 6px 14px;
+    font-size: 0.8125rem;
+  }
+
+  .report-scroll {
+    padding: 8px 14px 12px;
+    gap: 10px;
+  }
+
+  .report-footer {
+    padding: 8px 14px;
+  }
+
+  .report-submit-btn {
+    min-height: 44px;
+  }
+}
+
+@media (max-height: 360px) {
+  .report-view {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .report-scroll {
+    flex: 0 0 auto;
+    overflow: visible;
+  }
+
+  .report-comment-input {
+    min-height: 72px;
+  }
+}
+
+
 
 
 

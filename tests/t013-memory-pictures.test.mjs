@@ -888,9 +888,10 @@ test('T-013 AC-13 & #13: 範例模式內建 2/1/0 張圖不連線 GitHub；預�
 // #14、#15、#18：sw.js 快取版本 v11、獨立圖檔快取與設定頁 Fluent Emoji 授權
 // ============================================================================
 
-test('T-013 #14/#15/#18: sw.js 升至 v11、獨立 vocab-app-pics-v1 快取，設定頁含 Fluent Emoji 來源', () => {
+test('T-013 #14/#15/#18: sw.js 升至 v11 以上、獨立 vocab-app-pics-v1 快取，設定頁含 Fluent Emoji 來源', () => {
   const swText = fs.readFileSync(path.join(repoRoot, 'sw.js'), 'utf8');
-  assert.match(swText, /const CACHE_NAME = 'vocab-app-shell-v11';/);
+  const verMatch = swText.match(/const CACHE_NAME = 'vocab-app-shell-v(\d+)';/);
+  assert.ok(verMatch && Number(verMatch[1]) >= 11, 'CACHE_NAME 須為 v11 以上');
   assert.match(swText, /const PICS_CACHE_NAME = 'vocab-app-pics-v1';/);
   assert.match(swText, /'\.\/js\/pictures\.js'/);
   assert.doesNotMatch(swText, /'\.\/img\/pics\//, '圖檔不可加入 SHELL_ASSETS');
