@@ -5,7 +5,7 @@
 - 專案根目錄：GitHub `Evan717717/vocab-app`（公開）
 - 資料 repo：`Evan717717/vocab-data`（Private）
 - 正式規格：docs/SPEC.md
-- 目前階段：T-016（PR #30）、T-017（PR #31）審查通過，等 Evan 同意合併；T-018 今日小考開工
+- 目前階段：T-016（PR #30）、T-017（PR #31）、T-018（PR #33 `2ae18fd`）都審查通過，等 Evan 同意合併
 - 更新時間：2026-12-24T17:58+08:00
 - **目前實作方：Claude**（2026-12-24 起；Evan 可隨時換回 Antigravity，換手規則見 .ai/HANDOVER.md）
 - 進行中的任務分支：`task/T-016`。T-016＝新音效（Evan 選方案 B），分支 `task/T-016`、交接 H-020；已預留 T-017＝發音開頭修正的 App 端（換錄音快取資料庫版本），分支 `task/T-017`、交接 H-021，排在 T-016 合併後；T-018＝今日小考（任務檔 .ai/tasks/T-018.md，DRAFT，SPEC 增修在 T-018-spec.md），分支 `task/T-018`、交接 H-022，排在 T-017 之後；下一個任務編號 T-019
@@ -13,16 +13,16 @@
 
 ## 寫入持有人
 
-- 狀態：T-018 交給 Claude 實作討論串，只寫 `task/T-018`
+- 狀態：無實作中的任務
 - 基準：`origin/claude/project-thread-bbk9v2` 最新版（程式同 main `d7b9195`）
 - 最後寫入：PM（Claude），T-015 合併上線
 
 ## 當前焦點
 
-- 目前任務：.ai/tasks/T-018.md
+- 目前任務：無（三個任務待合併）
 - 最新交接：.ai/handoffs/H-019.md（T-015 翻到背面先看例句，點了才顯示解釋；含 PR #28 F1、F2 修正）
 - 待使用者：實機驗收 T-001 AC-04、T-002 AC-09、T-003 AC-20 與 AC-21、T-004 AC-10、T-005 AC-14、T-006 AC-12、T-007 AC-13、T-008 AC-16、T-010 AC-15、T-011 AC-14、T-012 AC-21、T-013 AC-15、T-014 AC-20、T-015 AC-13；確認 33 組重複（vocab-data/IMPORT-REPORT.md）
-- 下一個具體動作：T-018 實作完成後 PM 審查。合併順序 #30 → #31（含 vocab-data 錄音先合併）→ T-018，皆等 Evan 同意
+- 下一個具體動作：Evan 決定合併。順序 #30 → vocab-data 錄音（vocab-data PR #10）→ #31 → #33；每合併一個，下一個的 base 改 `main` 並 merge `origin/main`（.ai/HANDOVER.md「疊著做」）
 
 ## 還沒做的事
 
@@ -52,4 +52,4 @@
 | T-015 | 翻到背面先看例句，點了才顯示解釋 | 已合併上線，AC-13 待實機驗收 | PR #28 | .ai/tasks/T-015.md |
 | T-016 | 操作音效換成「遊戲過關」，靜音模式也聽得到 | 審查通過，待合併；AC-08 待實機 | PR #30 | .ai/tasks/T-016.md |
 | T-017 | App 改抓新的發音錄音 | 審查通過，待合併（錄音資料要先合併） | PR #31 | .ai/tasks/T-017.md |
-| T-018 | 今日小考 | IN_PROGRESS | Claude 實作 | .ai/tasks/T-018.md |
+| T-018 | 今日小考 | 審查通過，待合併；AC-11 待實機 | PR #33 | .ai/tasks/T-018.md |
