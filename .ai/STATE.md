@@ -5,22 +5,22 @@
 - 專案根目錄：GitHub `Evan717717/vocab-app`（公開）
 - 資料 repo：`Evan717717/vocab-data`（Private）
 - 正式規格：docs/SPEC.md
-- 目前階段：T-013 待 Antigravity 實作
-- 更新時間：2026-12-24T08:21+08:00
+- 目前階段：T-013 已完成實作並開 PR 到 main，待 PM（Claude）審查
+- 更新時間：2026-12-24T08:56+08:00
 - 協調方式：改由 Claude Projects 的協調者（coordinator）帶多個討論串（threads）；開場簡報見 .ai/handoffs/H-003.md
 
 ## 寫入持有人
 
-- 狀態：T-013 交給 Antigravity（Gemini），只寫 `task/T-013`
-- 基準：`origin/claude/project-thread-bbk9v2` 最新版（程式同 main `f04bcce`）
-- 最後寫入：PM（Claude），發出 T-013
+- 狀態：無人寫入（`task/T-013` 已推上並開 PR 到 main，交回 PM 審查）
+- 基準：`origin/claude/project-thread-bbk9v2` 最新版（`ef4b67d`）
+- 最後寫入：Antigravity（Gemini），完成 T-013 實作與驗證
 
 ## 當前焦點
 
-- 目前任務：.ai/tasks/T-013.md
-- 最新交接：.ai/handoffs/H-016.md（T-012 完整版＋第一輪審查修正回執）
-- 待使用者：實機驗收 T-001 AC-04、T-002 AC-09、T-003 AC-20 與 AC-21、T-004 AC-10、T-005 AC-14、T-006 AC-12、T-007 AC-13、T-008 AC-16、T-009 AC-06、T-010 AC-15、T-011 AC-14、T-012 AC-21；確認 33 組重複（vocab-data/IMPORT-REPORT.md）
-- 下一個具體動作：Antigravity 完成 T-013，開 PR 到 main，由 PM 審查
+- 目前任務：.ai/tasks/T-013.md（待 PM 審查 PR）
+- 最新交接：.ai/handoffs/H-017.md（T-013 卡片背面記憶小圖＋連按「看下一個意思」修正）
+- 待使用者：實機驗收 T-001 AC-04、T-002 AC-09、T-003 AC-20 與 AC-21、T-004 AC-10、T-005 AC-14、T-006 AC-12、T-007 AC-13、T-008 AC-16、T-009 AC-06、T-010 AC-15、T-011 AC-14、T-012 AC-21、T-013 AC-15（合併上線後）；確認 33 組重複（vocab-data/IMPORT-REPORT.md）
+- 下一個具體動作：PM（Claude）審查 `task/T-013` PR；合併上線後由 Evan 於 iPhone 實機驗收 AC-15
 
 ## 任務索引
 
@@ -38,4 +38,4 @@
 | T-010 | 例句點單字、查片語，直接存成單字卡 | 已合併上線，AC-15 待實機驗收 | PR #20 | .ai/tasks/T-010.md |
 | T-011 | 拆句子與例句文法說明 | 已合併上線，AC-14 待實機驗收 | PR #20 | .ai/tasks/T-011.md |
 | T-012 | 一次看一個意思，每一句例句各自能唸 | 已合併上線，AC-21 待實機驗收 | PR #22 | .ai/tasks/T-012.md |
-| T-013 | 卡片背面記憶小圖，並修正連按「看下一個意思」 | READY | Antigravity | .ai/tasks/T-013.md |
+| T-013 | 卡片背面記憶小圖，並修正連按「看下一個意思」 | REVIEW（待 PM 審查 PR） | PM（Claude） | .ai/tasks/T-013.md |
