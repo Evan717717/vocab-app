@@ -1131,24 +1131,19 @@ export function createReportsManager({
   }
 
   /**
-   * 清除或更換權杖時清空未送出回報與已回報快取，回傳被清除的未送出回報則數。
+   * 清除或更換權杖時僅清空已回報清單快取並作廢進行中請求，保留未送出的回報佇列待新權杖補送（PR #26 F4）。
    */
-  function clearAllForTokenChange() {
+  function clearStatusCacheForTokenChange() {
     epoch += 1;
-    syncFromStorage();
-    const droppedCount = pendingQueue.length;
-    pendingQueue = [];
     statusState = { remoteOpenWordIds: new Set(), recentSent: {} };
     try {
       const s = getStorage();
       if (s) {
-        s.removeItem(PENDING_REPORTS_KEY);
         s.removeItem(REPORT_STATUS_KEY);
       }
     } catch {
       // ignore
     }
-    return droppedCount;
   }
 
   return {
@@ -1160,6 +1155,6 @@ export function createReportsManager({
     getPendingReports,
     isFlushing,
     waitForIdle,
-    clearAllForTokenChange,
+    clearStatusCacheForTokenChange,
   };
 }

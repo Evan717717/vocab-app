@@ -4,7 +4,7 @@
  * 支援大於 1 MB 檔案自動改用 Git Blob API 讀取，以及 UTF-8 安全 Base64 編解碼。
  */
 
-import { mergeWords } from './scheduler.js';
+import { isSameReviewState, mergeWords } from './scheduler.js';
 
 export const DATA_OWNER = 'Evan717717';
 export const DATA_REPO = 'vocab-data';
@@ -220,6 +220,9 @@ export async function syncPendingToGitHub(token, pendingMap, options = {}) {
   const pendingBases = options && options.pendingBases && typeof options.pendingBases === 'object'
     ? { ...options.pendingBases }
     : {};
+  const pendingOwnReviews = options && options.pendingOwnReviews && typeof options.pendingOwnReviews === 'object'
+    ? { ...options.pendingOwnReviews }
+    : {};
   const readOptions = options && Number.isFinite(options.readTimeoutMs) && options.readTimeoutMs > 0
     ? { timeoutMs: options.readTimeoutMs }
     : undefined;
@@ -250,12 +253,24 @@ export async function syncPendingToGitHub(token, pendingMap, options = {}) {
         const remoteTs = remoteWord && remoteWord.updatedAt ? Date.parse(remoteWord.updatedAt) : NaN;
         const guardTs = Date.parse(guardBaseIso);
         if (remoteWord && !Number.isNaN(remoteTs) && !Number.isNaN(guardTs) && remoteTs > guardTs) {
-          skippedUndoIds.push(id);
-          conflictedUndoWords.push({
-            id,
-            word: remoteWord.word || (localWord && localWord.word) || id,
-          });
-          continue;
+          const baseWord = pendingBases[id] || null;
+          const ownReviews = Array.isArray(pendingOwnReviews[id]) ? pendingOwnReviews[id] : [];
+          // 若遠端只改內容欄位、複習欄位仍為基準或本機剛送達的那一筆，交由欄位逐組合併保留雙方修改；
+          // 若遠端複習欄位已被其他裝置改過（或無基準），維持原本復原保護不覆蓋遠端
+          const remoteReviewUnchanged = Boolean(
+            baseWord && (
+              isSameReviewState(remoteWord, baseWord)
+              || ownReviews.some((own) => isSameReviewState(remoteWord, own))
+            ),
+          );
+          if (!remoteReviewUnchanged) {
+            skippedUndoIds.push(id);
+            conflictedUndoWords.push({
+              id,
+              word: remoteWord.word || (localWord && localWord.word) || id,
+            });
+            continue;
+          }
         }
       }
       effectivePending[id] = localWord;
@@ -272,7 +287,7 @@ export async function syncPendingToGitHub(token, pendingMap, options = {}) {
       };
     }
 
-    const mergedWords = mergeWords(remoteWords, effectivePending, pendingBases);
+    const mergedWords = mergeWords(remoteWords, effectivePending, pendingBases, pendingOwnReviews);
     const jsonStr = formatWordsJson(mergedWords);
     const contentBase64 = utf8ToBase64(jsonStr);
 

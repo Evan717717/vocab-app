@@ -239,13 +239,20 @@ function assignFieldFromSource(target, source, field) {
   }
 }
 
+export function isSameReviewState(a, b) {
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  return REVIEW_MERGE_FIELDS.every((f) => deepEqual(a[f], b[f]));
+}
+
 /**
  * 合併單筆單字：
  * - 無基準，或遠端所有欄位（不含 updatedAt）與基準完全相同：沿用原本整筆 updatedAt 比較。
  * - 遠端任一欄位與基準不同：以「複習欄位一組（level/due/lastReviewed）、各內容欄位各自一組」逐項合併；
+ *   若提供 ownReviewStates（本機剛復原的上一筆複習），遠端複習欄位若等於基準或任一 ownReviewStates，
+ *   皆視為遠端未另外修改複習欄位，保留本機復原／重新複習結果同時保留遠端內容修正。
  *   只有兩邊都改過且不同時才比較 updatedAt（相同時用本機）；合併結果 updatedAt 嚴格晚於兩邊。
  */
-export function mergeSingleWordWithBase(remoteWord, localWord, baseWord) {
+export function mergeSingleWordWithBase(remoteWord, localWord, baseWord, { ownReviewStates = [] } = {}) {
   if (!baseWord || typeof baseWord !== 'object') {
     return isNewerOrEqual(localWord.updatedAt, remoteWord.updatedAt)
       ? cloneFieldValue(localWord)
@@ -263,9 +270,12 @@ export function mergeSingleWordWithBase(remoteWord, localWord, baseWord) {
   const localWinsConflict = isNewerOrEqual(localWord.updatedAt, remoteWord.updatedAt);
 
   // 1. 複習欄位組（level、due、lastReviewed）
-  const localChangedReview = REVIEW_MERGE_FIELDS.some((f) => !deepEqual(localWord[f], baseWord[f]));
-  const remoteChangedReview = REVIEW_MERGE_FIELDS.some((f) => !deepEqual(remoteWord[f], baseWord[f]));
-  const reviewSame = REVIEW_MERGE_FIELDS.every((f) => deepEqual(localWord[f], remoteWord[f]));
+  const ownList = Array.isArray(ownReviewStates) ? ownReviewStates : [];
+  const remoteMatchesBaseReview = isSameReviewState(remoteWord, baseWord);
+  const remoteMatchesOwnReview = ownList.some((own) => isSameReviewState(remoteWord, own));
+  const remoteChangedReview = !remoteMatchesBaseReview && !remoteMatchesOwnReview;
+  const localChangedReview = !isSameReviewState(localWord, baseWord) || ownList.length > 0;
+  const reviewSame = isSameReviewState(localWord, remoteWord);
 
   let reviewSource;
   if (!localChangedReview) {
@@ -312,9 +322,10 @@ export function mergeSingleWordWithBase(remoteWord, localWord, baseWord) {
  * @param {Array<object>} remoteWords - 遠端最新清單
  * @param {Record<string, object>|Map<string, object>} pendingChanges - 本機待同步修改
  * @param {Record<string, object>|Map<string, object>|null} [pendingBases] - 本機修改前的基準版本
+ * @param {Record<string, Array<object>>|Map<string, Array<object>>|null} [pendingOwnReviews] - 本機復原前的自有複習狀態
  * @returns {Array<object>} 合併後的新陣列
  */
-export function mergeWords(remoteWords, pendingChanges, pendingBases = null) {
+export function mergeWords(remoteWords, pendingChanges, pendingBases = null, pendingOwnReviews = null) {
   const remoteList = Array.isArray(remoteWords) ? remoteWords : [];
   const pendingMap = pendingChanges instanceof Map
     ? pendingChanges
@@ -322,6 +333,9 @@ export function mergeWords(remoteWords, pendingChanges, pendingBases = null) {
   const baseMap = pendingBases instanceof Map
     ? pendingBases
     : new Map(Object.entries(pendingBases || {}));
+  const ownReviewsMap = pendingOwnReviews instanceof Map
+    ? pendingOwnReviews
+    : new Map(Object.entries(pendingOwnReviews || {}));
 
   const seenIds = new Set();
   const merged = remoteList.map((remoteWord) => {
@@ -332,7 +346,8 @@ export function mergeWords(remoteWords, pendingChanges, pendingBases = null) {
     if (id && pendingMap.has(id)) {
       const localWord = pendingMap.get(id);
       const baseWord = baseMap.has(id) ? baseMap.get(id) : null;
-      return mergeSingleWordWithBase(remoteWord, localWord, baseWord);
+      const ownReviewStates = ownReviewsMap.has(id) ? ownReviewsMap.get(id) : [];
+      return mergeSingleWordWithBase(remoteWord, localWord, baseWord, { ownReviewStates });
     }
     return remoteWord;
   });

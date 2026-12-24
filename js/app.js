@@ -9,6 +9,7 @@ import {
   addDays,
   getDueWords,
   getTodayDateStr,
+  isSameReviewState,
   mergeWords,
   reviewWord,
 } from './scheduler.js';
@@ -25,6 +26,7 @@ import {
   loadMeta,
   loadPendingBases,
   loadPendingChanges,
+  loadPendingOwnReviews,
   loadSettings,
   loadUndoGuards,
   saveAddDraft,
@@ -33,6 +35,7 @@ import {
   saveMeta,
   savePendingBases,
   savePendingChanges,
+  savePendingOwnReviews,
   saveSettings,
   saveToken,
   saveUndoGuards,
@@ -205,6 +208,7 @@ const state = {
   searchInputGuardUntil: 0,
   pending: loadPendingChanges(initialMeta.mode),
   pendingBases: initialMeta.mode === 'github' ? loadPendingBases() : {},
+  pendingOwnReviews: initialMeta.mode === 'github' ? loadPendingOwnReviews() : {},
   undoGuards: initialMeta.mode === 'github' ? loadUndoGuards() : {},
   settings: loadSettings(),
   meta: initialMeta,
@@ -291,6 +295,7 @@ const state = {
   targetHighlightSeq: 0,
   suppressCardFlipUntil: 0,
   suppressBackClicksUntil: 0,
+  reportReturnTouchGuardUntil: 0,
   lastSenseNextClickAt: 0,
   todayReturnSnapshot: null,
   renderedBackPicsKey: '',
@@ -306,10 +311,12 @@ const state = {
   reportComment: '',
   reportReturnSnapshot: null,
   reportPendingDiscardAction: null,
+  reportFocusBeforeDiscard: null,
   isSubmittingReport: false,
 };
 
 const SENSE_DOUBLE_CLICK_GUARD_MS = 350;
+const REPORT_RETURN_TOUCH_GUARD_MS = 700;
 
 let modeLoadSeq = 0;
 let activeTokenSaveSeq = 0;
@@ -328,6 +335,65 @@ function recordPendingBaseIfFirstChange(wordId, baseWord, mode = getCurrentMode(
     savePendingBases(state.pendingBases);
   } catch {
     // ignore
+  }
+}
+
+function recordPendingOwnReview(wordId, reviewObj, mode = getCurrentMode()) {
+  if (mode !== 'github' || !wordId || !reviewObj) return;
+  const snap = {
+    level: reviewObj.level,
+    due: reviewObj.due,
+    lastReviewed: reviewObj.lastReviewed,
+  };
+  const existing = Array.isArray(state.pendingOwnReviews[wordId]) ? state.pendingOwnReviews[wordId] : [];
+  if (!existing.some((item) => isSameReviewState(item, snap))) {
+    state.pendingOwnReviews[wordId] = [...existing, snap];
+    savePendingOwnReviews(state.pendingOwnReviews);
+  }
+}
+
+/**
+ * PR #26 F3：本機同步合併產生較新的 updatedAt 且保留本機複習狀態時，
+ * 1. 更新 undoStacks.github 對應紀錄的 reviewedWord.updatedAt，讓合併後仍可復原並保留遠端新內容；
+ * 2. 若同步傳送中已按復原，同步推進 undoGuards[id] 與 pending[id].updatedAt，避免把自己的合併當成他機更新。
+ */
+function reconcileUndoAfterSync(mergedWords, pendingSnapshot, syncedIds, latestPending, latestUndoGuards) {
+  if (!Array.isArray(mergedWords) || !Array.isArray(syncedIds) || syncedIds.length === 0) return;
+  const mergedById = new Map(mergedWords.map((w) => [w && w.id, w]));
+
+  for (const id of syncedIds) {
+    const sentWord = pendingSnapshot[id];
+    const mergedWord = mergedById.get(id);
+    if (!sentWord || !mergedWord || !mergedWord.updatedAt) continue;
+    if (!isSameReviewState(mergedWord, sentWord)) continue;
+
+    // 1. 更新記憶體中的復原紀錄時間戳
+    for (const entry of state.undoStacks.github) {
+      if (
+        entry
+        && entry.reviewedWord
+        && entry.reviewedWord.id === id
+        && entry.reviewedWord.updatedAt === sentWord.updatedAt
+        && isSameReviewState(mergedWord, entry.reviewedWord)
+      ) {
+        entry.reviewedWord = { ...entry.reviewedWord, updatedAt: mergedWord.updatedAt };
+      }
+    }
+
+    // 2. 同步進行中若已按下復原，推進 undoGuard 與待同步復原時間戳，同時保留原本基準與自有複習紀錄
+    if (latestUndoGuards && latestUndoGuards[id] === sentWord.updatedAt) {
+      latestUndoGuards[id] = mergedWord.updatedAt;
+      if (latestPending && latestPending[id]) {
+        const curTs = latestPending[id].updatedAt ? Date.parse(latestPending[id].updatedAt) : NaN;
+        const mergedTs = Date.parse(mergedWord.updatedAt);
+        if (Number.isNaN(curTs) || (!Number.isNaN(mergedTs) && curTs <= mergedTs)) {
+          latestPending[id] = {
+            ...latestPending[id],
+            updatedAt: createNewerIso(mergedWord.updatedAt),
+          };
+        }
+      }
+    }
   }
 }
 
@@ -3073,11 +3139,13 @@ function handleUndo() {
 
   let restoredWord = baseRestored;
   if (mode === 'github') {
-    // GitHub 模式的復原一律帶新 updatedAt 放進待同步佇列並保留復原保護，不猜測遠端狀態；
-    // 復原操作沿用既有規則（T-014 #23），不套用舊基準避免被進行中／已送達的同筆複習蓋回
-    if (Object.prototype.hasOwnProperty.call(state.pendingBases, prev.id)) {
-      delete state.pendingBases[prev.id];
-      savePendingBases(state.pendingBases);
+    // PR #26 F2：復原時保留最早的基準，不刪除；若先前已同步且無基準，以復原前記憶體中的版本作基準；
+    // 同時記下剛剛復原的那筆複習狀態（ownReviewStates），避免被已送達或傳送中的同筆複習蓋回，並保留遠端內容修正。
+    if (!Object.prototype.hasOwnProperty.call(state.pendingBases, prev.id) && !Object.prototype.hasOwnProperty.call(state.pending, prev.id)) {
+      recordPendingBaseIfFirstChange(prev.id, currentInMemory || prev, mode);
+    }
+    if (entry.reviewedWord) {
+      recordPendingOwnReview(prev.id, entry.reviewedWord, mode);
     }
     restoredWord = {
       ...baseRestored,
@@ -3272,6 +3340,7 @@ async function syncNow({ silent = false, queueIfBusy = false } = {}) {
   // 一律從 GitHub 專屬儲存讀取快照，確保不會混入其他模式資料
   const pendingSnapshot = { ...loadPendingChanges('github') };
   const pendingBasesSnapshot = { ...loadPendingBases() };
+  const pendingOwnReviewsSnapshot = { ...loadPendingOwnReviews() };
   const undoGuardsSnapshot = { ...loadUndoGuards() };
 
   try {
@@ -3283,11 +3352,13 @@ async function syncNow({ silent = false, queueIfBusy = false } = {}) {
     } = await syncPendingToGitHub(token, pendingSnapshot, {
       undoGuards: undoGuardsSnapshot,
       pendingBases: pendingBasesSnapshot,
+      pendingOwnReviews: pendingOwnReviewsSnapshot,
     });
 
     // 完成時只讀寫 GitHub 專屬儲存，保留同步期間新增的真實複習結果
     const latestGithubPending = loadPendingChanges('github');
     const latestGithubPendingBases = loadPendingBases();
+    const latestGithubPendingOwnReviews = loadPendingOwnReviews();
     const latestGithubUndoGuards = loadUndoGuards();
     for (const id of [...syncedIds, ...skippedUndoIds]) {
       if (
@@ -3297,14 +3368,22 @@ async function syncNow({ silent = false, queueIfBusy = false } = {}) {
       ) {
         delete latestGithubPending[id];
         delete latestGithubPendingBases[id];
+        delete latestGithubPendingOwnReviews[id];
         delete latestGithubUndoGuards[id];
       }
     }
+    reconcileUndoAfterSync(mergedWords, pendingSnapshot, syncedIds, latestGithubPending, latestGithubUndoGuards);
     savePendingChanges(latestGithubPending, 'github');
     savePendingBases(latestGithubPendingBases);
+    savePendingOwnReviews(latestGithubPendingOwnReviews);
     saveUndoGuards(latestGithubUndoGuards);
 
-    const updatedGithubWords = mergeWords(mergedWords, latestGithubPending, latestGithubPendingBases);
+    const updatedGithubWords = mergeWords(
+      mergedWords,
+      latestGithubPending,
+      latestGithubPendingBases,
+      latestGithubPendingOwnReviews,
+    );
     saveCachedWords(updatedGithubWords, 'github');
 
     state.meta.lastSyncAt = new Date().toISOString();
@@ -3331,6 +3410,7 @@ async function syncNow({ silent = false, queueIfBusy = false } = {}) {
 
     state.pending = latestGithubPending;
     state.pendingBases = latestGithubPendingBases;
+    state.pendingOwnReviews = latestGithubPendingOwnReviews;
     state.undoGuards = latestGithubUndoGuards;
     state.words = updatedGithubWords;
     state.wordsVersion += 1;
@@ -3413,10 +3493,11 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
       state.activeModeLoad = null;
       state.pending = pendingSnapshot;
       state.pendingBases = loadPendingBases();
+      state.pendingOwnReviews = loadPendingOwnReviews();
       state.undoGuards = loadUndoGuards();
       state.meta.mode = 'github';
       saveMeta(state.meta);
-      state.words = mergeWords(cached, state.pending, state.pendingBases);
+      state.words = mergeWords(cached, state.pending, state.pendingBases, state.pendingOwnReviews);
       state.wordsVersion += 1;
       state.lastLoadFailed = false;
       updateSyncIndicator();
@@ -3442,6 +3523,7 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
     // 一律讀取 GitHub 專屬的待同步佇列、基準與復原保護，避免混入範例模式資料
     const pendingSnapshot = { ...loadPendingChanges('github') };
     const pendingBasesSnapshot = { ...loadPendingBases() };
+    const pendingOwnReviewsSnapshot = { ...loadPendingOwnReviews() };
     const undoGuardsSnapshot = { ...loadUndoGuards() };
     const hasPending = Object.keys(pendingSnapshot).length > 0;
     let words;
@@ -3454,9 +3536,11 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
       const result = await syncPendingToGitHub(token, pendingSnapshot, {
         undoGuards: undoGuardsSnapshot,
         pendingBases: pendingBasesSnapshot,
+        pendingOwnReviews: pendingOwnReviewsSnapshot,
       });
       const latestGithubPending = loadPendingChanges('github');
       const latestGithubPendingBases = loadPendingBases();
+      const latestGithubPendingOwnReviews = loadPendingOwnReviews();
       const latestGithubUndoGuards = loadUndoGuards();
       const resolvedIds = [...(result.syncedIds || []), ...(result.skippedUndoIds || [])];
       for (const id of resolvedIds) {
@@ -3467,17 +3551,20 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
         ) {
           delete latestGithubPending[id];
           delete latestGithubPendingBases[id];
+          delete latestGithubPendingOwnReviews[id];
           delete latestGithubUndoGuards[id];
         }
       }
+      reconcileUndoAfterSync(result.words, pendingSnapshot, result.syncedIds || [], latestGithubPending, latestGithubUndoGuards);
       savePendingChanges(latestGithubPending, 'github');
       savePendingBases(latestGithubPendingBases);
+      savePendingOwnReviews(latestGithubPendingOwnReviews);
       saveUndoGuards(latestGithubUndoGuards);
-      words = mergeWords(result.words, latestGithubPending, latestGithubPendingBases);
+      words = mergeWords(result.words, latestGithubPending, latestGithubPendingBases, latestGithubPendingOwnReviews);
       conflictedUndoWords = result.conflictedUndoWords || [];
     } else {
       const result = await fetchWordsFromGitHub(token);
-      words = mergeWords(result.words, loadPendingChanges('github'), loadPendingBases());
+      words = mergeWords(result.words, loadPendingChanges('github'), loadPendingBases(), loadPendingOwnReviews());
     }
 
     const releasedSyncLock = acquiredSyncLock;
@@ -3498,11 +3585,10 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
     state.meta.lastSyncAt = new Date().toISOString();
     saveMeta(state.meta);
 
-    let droppedReports = 0;
     if (commitTokenOnSuccess) {
       const prevToken = getToken();
       if (prevToken && prevToken !== token) {
-        droppedReports = reportsManager.clearAllForTokenChange();
+        reportsManager.clearStatusCacheForTokenChange();
         await Promise.all([
           notesManager.clearCache().catch(() => {}),
           sensesManager.clearCache().catch(() => {}),
@@ -3521,6 +3607,7 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
     }
     state.pending = loadPendingChanges('github');
     state.pendingBases = loadPendingBases();
+    state.pendingOwnReviews = loadPendingOwnReviews();
     state.undoGuards = loadUndoGuards();
     state.words = words;
     state.wordsVersion += 1;
@@ -3539,8 +3626,7 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
       const names = conflictedUndoWords.map((c) => `「${c.word}」`).join('、');
       showToast(`${names}已被其他裝置更新，未覆蓋遠端資料`, 4200);
     } else if (isInitialSetup) {
-      const extra = droppedReports > 0 ? `（已放棄 ${droppedReports} 則舊權杖未送出的回報）` : '';
-      showToast(`連線成功，已載入 ${words.length} 筆單字${extra}`);
+      showToast(`連線成功，已載入 ${words.length} 筆單字`);
     }
     return true;
   } catch (err) {
@@ -3560,10 +3646,11 @@ async function loadFromGitHub(token, { isInitialSetup = false, commitTokenOnSucc
       // 離線或暫時失敗時，仍可用本機快取 + 待同步資料繼續複習
       state.pending = loadPendingChanges('github');
       state.pendingBases = loadPendingBases();
+      state.pendingOwnReviews = loadPendingOwnReviews();
       state.undoGuards = loadUndoGuards();
       state.meta.mode = 'github';
       saveMeta(state.meta);
-      state.words = mergeWords(cached, state.pending, state.pendingBases);
+      state.words = mergeWords(cached, state.pending, state.pendingBases, state.pendingOwnReviews);
       state.wordsVersion += 1;
       state.lastLoadFailed = false;
       updateSyncIndicator('error', '離線快取');
@@ -3599,9 +3686,12 @@ async function saveTokenFromSettings(token) {
     && modeLoadSeq === saveModeSeq
   );
 
-  if (getActiveViewId() !== 'loading-view') {
+  const startedOnReportView = getActiveViewId() === 'report-view';
+  if (!startedOnReportView && getActiveViewId() !== 'loading-view') {
     showView('loading-view');
     el['loading-text'].textContent = '正在從 GitHub 讀取單字庫…';
+    updateSyncIndicator('syncing', '讀取中…');
+  } else if (startedOnReportView) {
     updateSyncIndicator('syncing', '讀取中…');
   }
 
@@ -3609,6 +3699,7 @@ async function saveTokenFromSettings(token) {
   try {
     const pendingSnapshot = { ...loadPendingChanges('github') };
     const pendingBasesSnapshot = { ...loadPendingBases() };
+    const pendingOwnReviewsSnapshot = { ...loadPendingOwnReviews() };
     const undoGuardsSnapshot = { ...loadUndoGuards() };
     const hasPending = Object.keys(pendingSnapshot).length > 0;
     let words;
@@ -3621,9 +3712,11 @@ async function saveTokenFromSettings(token) {
       const result = await syncPendingToGitHub(token, pendingSnapshot, {
         undoGuards: undoGuardsSnapshot,
         pendingBases: pendingBasesSnapshot,
+        pendingOwnReviews: pendingOwnReviewsSnapshot,
       });
       const latestGithubPending = loadPendingChanges('github');
       const latestGithubPendingBases = loadPendingBases();
+      const latestGithubPendingOwnReviews = loadPendingOwnReviews();
       const latestGithubUndoGuards = loadUndoGuards();
       const resolvedIds = [...(result.syncedIds || []), ...(result.skippedUndoIds || [])];
       for (const id of resolvedIds) {
@@ -3634,17 +3727,20 @@ async function saveTokenFromSettings(token) {
         ) {
           delete latestGithubPending[id];
           delete latestGithubPendingBases[id];
+          delete latestGithubPendingOwnReviews[id];
           delete latestGithubUndoGuards[id];
         }
       }
+      reconcileUndoAfterSync(result.words, pendingSnapshot, result.syncedIds || [], latestGithubPending, latestGithubUndoGuards);
       savePendingChanges(latestGithubPending, 'github');
       savePendingBases(latestGithubPendingBases);
+      savePendingOwnReviews(latestGithubPendingOwnReviews);
       saveUndoGuards(latestGithubUndoGuards);
-      words = mergeWords(result.words, latestGithubPending, latestGithubPendingBases);
+      words = mergeWords(result.words, latestGithubPending, latestGithubPendingBases, latestGithubPendingOwnReviews);
       conflictedUndoWords = result.conflictedUndoWords || [];
     } else {
       const result = await fetchWordsFromGitHub(token);
-      words = mergeWords(result.words, loadPendingChanges('github'), loadPendingBases());
+      words = mergeWords(result.words, loadPendingChanges('github'), loadPendingBases(), loadPendingOwnReviews());
     }
 
     const releasedSyncLock = acquiredSyncLock;
@@ -3664,9 +3760,8 @@ async function saveTokenFromSettings(token) {
     // 驗證成功：接管並使較早的讀取作廢
     const prevToken = getToken();
     const tokenChanged = Boolean(prevToken && prevToken !== token);
-    let droppedReports = 0;
     if (tokenChanged) {
-      droppedReports = reportsManager.clearAllForTokenChange();
+      reportsManager.clearStatusCacheForTokenChange();
       await Promise.all([
         notesManager.clearCache().catch(() => {}),
         sensesManager.clearCache().catch(() => {}),
@@ -3693,6 +3788,7 @@ async function saveTokenFromSettings(token) {
 
     state.pending = loadPendingChanges('github');
     state.pendingBases = loadPendingBases();
+    state.pendingOwnReviews = loadPendingOwnReviews();
     state.undoGuards = loadUndoGuards();
     state.words = words;
     state.wordsVersion += 1;
@@ -3700,7 +3796,13 @@ async function saveTokenFromSettings(token) {
     resetSearchState();
 
     updateSyncIndicator();
-    rebuildQueueFromWords();
+    if (getActiveViewId() === 'report-view') {
+      state.dueQueue = getDueWords(state.words, state.todayStr);
+      state.needsQueueRebuildOnToday = true;
+      renderTopbar();
+    } else {
+      rebuildQueueFromWords();
+    }
     refreshNotesManifestAndPrefetch(token);
     refreshSensesInBackground(token);
     refreshPicturesInBackground(token);
@@ -3710,8 +3812,7 @@ async function saveTokenFromSettings(token) {
       const names = conflictedUndoWords.map((c) => `「${c.word}」`).join('、');
       showToast(`${names}已被其他裝置更新，未覆蓋遠端資料`, 4200);
     } else {
-      const extra = droppedReports > 0 ? `（已放棄 ${droppedReports} 則舊權杖未送出的回報）` : '';
-      showToast(`連線成功，已載入 ${words.length} 筆單字${extra}`);
+      showToast(`連線成功，已載入 ${words.length} 筆單字`);
     }
     return true;
   } catch (err) {
@@ -3953,7 +4054,7 @@ async function handleReturnToForeground() {
     return;
   }
 
-  if (activeView === 'word-form-view' || activeView === 'search-view') {
+  if (activeView === 'word-form-view' || activeView === 'search-view' || activeView === 'report-view') {
     state.needsQueueRebuildOnToday = true;
     if (activeView === 'search-view') {
       state.dueQueue = getDueWords(state.words, state.todayStr);
@@ -3980,7 +4081,7 @@ async function handleReturnToForeground() {
   }
   if (getCurrentMode() !== startMode) return;
   const latestView = getActiveViewId();
-  if (latestView === 'word-form-view' || latestView === 'search-view') {
+  if (latestView === 'word-form-view' || latestView === 'search-view' || latestView === 'report-view') {
     state.needsQueueRebuildOnToday = true;
     return;
   }
@@ -5208,8 +5309,11 @@ function restoreReviewView({
   restoreBackScrollTop = null,
   restoreExampleStates = null,
   restoreSenseState = null,
+  skipReviewInputGuard = false,
 } = {}) {
-  state.reviewInputGuardUntil = Date.now() + REVIEW_INPUT_GUARD_MS;
+  if (!skipReviewInputGuard) {
+    state.reviewInputGuardUntil = Date.now() + REVIEW_INPUT_GUARD_MS;
+  }
 
   if (state.needsQueueRebuildOnToday || getEffectiveTodayStr() !== state.todayStr) {
     rebuildQueueFromWords();
@@ -5677,7 +5781,7 @@ function bindSwipeGestures() {
 
   el.flashcard.addEventListener('touchstart', (e) => {
     if (e.touches.length !== 1 || state.isAnimating) return;
-    if (Date.now() < state.reviewInputGuardUntil) return;
+    if (Date.now() < state.reviewInputGuardUntil || Date.now() < state.reportReturnTouchGuardUntil) return;
     const blockingTarget = e.target && typeof e.target.closest === 'function'
       ? e.target.closest('button, .md-table-wrap, table')
       : null;
@@ -5745,14 +5849,42 @@ function isReportDirty() {
   );
 }
 
-function hideReportDiscardBanner() {
+function hideReportDiscardBanner({ restoreFocus = false } = {}) {
+  const prevFocus = state.reportFocusBeforeDiscard;
   state.reportPendingDiscardAction = null;
+  state.reportFocusBeforeDiscard = null;
   if (el['report-discard-banner']) {
     el['report-discard-banner'].classList.add('hidden');
+  }
+  if (restoreFocus && getActiveViewId() === 'report-view') {
+    const canRestore = Boolean(
+      prevFocus
+      && prevFocus !== el['report-discard-stay-btn']
+      && prevFocus !== el['report-discard-confirm-btn']
+      && prevFocus.isConnected !== false
+      && typeof prevFocus.focus === 'function',
+    );
+    if (canRestore) {
+      prevFocus.focus();
+    } else if (el['report-cancel-btn']) {
+      el['report-cancel-btn'].focus?.();
+    }
   }
 }
 
 function showReportDiscardBanner(action) {
+  const active = typeof document !== 'undefined' ? document.activeElement : null;
+  if (
+    active
+    && active !== el['report-discard-stay-btn']
+    && active !== el['report-discard-confirm-btn']
+    && typeof active.closest === 'function'
+    && active.closest('#report-view')
+  ) {
+    state.reportFocusBeforeDiscard = active;
+  } else {
+    state.reportFocusBeforeDiscard = el['report-cancel-btn'] || null;
+  }
   state.reportPendingDiscardAction = action;
   if (el['report-discard-banner']) {
     el['report-discard-banner'].classList.remove('hidden');
@@ -5770,6 +5902,7 @@ function clearReportSessionState() {
   state.reportComment = '';
   state.reportReturnSnapshot = null;
   state.reportPendingDiscardAction = null;
+  state.reportFocusBeforeDiscard = null;
   state.isSubmittingReport = false;
   hideReportDiscardBanner();
 }
@@ -5791,10 +5924,11 @@ function updateReportSectionActionButton(section, actionBtn) {
   actionBtn.textContent = allSelected ? '取消整段' : '整段';
 }
 
-function renderReportSectionsDom() {
+function renderReportSectionsDom({ focusSectionId = null } = {}) {
   const container = el['report-sections'];
   if (!container) return;
   container.innerHTML = '';
+  let focusTargetBtn = null;
 
   for (const sec of state.reportSections) {
     const block = document.createElement('div');
@@ -5820,7 +5954,7 @@ function renderReportSectionsDom() {
       expandBtn.setAttribute('aria-expanded', 'false');
       expandBtn.addEventListener('click', () => {
         state.reportExpandedSections.add(sec.id);
-        renderReportSectionsDom();
+        renderReportSectionsDom({ focusSectionId: sec.id });
       });
       header.appendChild(expandBtn);
       block.appendChild(header);
@@ -5839,6 +5973,9 @@ function renderReportSectionsDom() {
     selectAllBtn.type = 'button';
     selectAllBtn.className = 'report-section-action-btn';
     updateReportSectionActionButton(sec, selectAllBtn);
+    if (focusSectionId && sec.id === focusSectionId) {
+      focusTargetBtn = selectAllBtn;
+    }
     header.appendChild(selectAllBtn);
     block.appendChild(header);
 
@@ -5988,6 +6125,9 @@ function renderReportSectionsDom() {
 
     container.appendChild(block);
   }
+  if (focusTargetBtn && typeof focusTargetBtn.focus === 'function') {
+    focusTargetBtn.focus();
+  }
 }
 
 function renderReportKindsDom() {
@@ -6082,17 +6222,28 @@ function openReportView() {
 function returnToCardBackFromReport({ focusReportBtn = true, forceReportedBadge = false } = {}) {
   const snap = state.reportReturnSnapshot;
   clearReportSessionState();
+  // PR #26 F5：從回報頁回到卡片後 700ms 內忽略觸控，鍵盤操作不受影響
+  state.reportReturnTouchGuardUntil = Date.now() + REPORT_RETURN_TOUCH_GUARD_MS;
   restoreReviewView({
     preferBackForWordId: snap ? snap.cardId : null,
     restoreBackScrollTop: snap ? snap.scrollTop : null,
     restoreExampleStates: snap ? snap.exampleStates : null,
     restoreSenseState: snap ? snap.senseState : null,
+    skipReviewInputGuard: true,
   });
-  if (forceReportedBadge && state.dueQueue[0]) {
+  if (forceReportedBadge && state.dueQueue[0] && snap && state.dueQueue[0].id === snap.cardId) {
     state.pendingReportedBadgeRefresh = false;
     renderCardReportedBadge(state.dueQueue[0], { force: true });
   }
-  if (focusReportBtn && el['back-report-btn']) {
+  if (
+    focusReportBtn
+    && state.isFlipped
+    && el['review-view']
+    && !el['review-view'].classList.contains('hidden')
+    && el['card-back']
+    && !el['card-back'].classList.contains('hidden')
+    && el['back-report-btn']
+  ) {
     el['back-report-btn'].focus?.();
   }
 }
@@ -6266,12 +6417,15 @@ function bindEvents() {
     el['report-cancel-btn'].addEventListener('click', () => handleReportCancel());
   }
   if (el['report-discard-stay-btn']) {
-    el['report-discard-stay-btn'].addEventListener('click', () => hideReportDiscardBanner());
+    el['report-discard-stay-btn'].addEventListener('click', () => hideReportDiscardBanner({ restoreFocus: true }));
   }
   if (el['report-discard-confirm-btn']) {
     el['report-discard-confirm-btn'].addEventListener('click', () => handleReportConfirmDiscard());
   }
   if (el['report-comment']) {
+    el['report-comment'].addEventListener('focus', () => {
+      el['report-comment'].scrollIntoView?.({ block: 'center' });
+    });
     el['report-comment'].addEventListener('input', () => {
       hideReportDiscardBanner();
       const raw = String(el['report-comment'].value || '');
@@ -6288,6 +6442,20 @@ function bindEvents() {
   }
   if (el['report-submit-btn']) {
     el['report-submit-btn'].addEventListener('click', () => handleReportSubmit());
+  }
+
+  // PR #26 F5：從回報頁回到卡片後 700ms 內，忽略 review-view 內的滑鼠／觸控點擊（翻面、判定、查字、回報、編輯），鍵盤不受影響
+  if (el['review-view']) {
+    el['review-view'].addEventListener('click', (e) => {
+      if (e.detail === 0) return;
+      if (Date.now() < state.reportReturnTouchGuardUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === 'function') {
+          e.stopImmediatePropagation();
+        }
+      }
+    }, true);
   }
 
   // 底部導覽列（今日 / 搜尋 / 新增）
@@ -6410,7 +6578,7 @@ function bindEvents() {
     const ok = await syncNow({ silent: false });
     if (ok && getCurrentMode() === 'github') {
       const activeView = getActiveViewId();
-      if (activeView === 'word-form-view' || activeView === 'search-view') {
+      if (activeView === 'word-form-view' || activeView === 'search-view' || activeView === 'report-view') {
         state.needsQueueRebuildOnToday = true;
       } else {
         rebuildQueueFromWords();
@@ -6457,9 +6625,11 @@ function bindEvents() {
   el['settings-sync-now-btn'].addEventListener('click', async () => {
     const ok = await syncNow({ silent: false });
     if (ok && state.meta.mode === 'github') {
-      // 在新增／編輯表單或搜尋頁中，syncNow 內的 refreshDueQueueAfterSync 已更新 dueQueue 且不跳頁
+      // 在新增／編輯表單、搜尋頁或回報頁中，syncNow 內的 refreshDueQueueAfterSync 已更新 dueQueue 且不跳頁
       const activeView = getActiveViewId();
-      if (activeView !== 'word-form-view' && activeView !== 'search-view') {
+      if (activeView === 'report-view') {
+        state.needsQueueRebuildOnToday = true;
+      } else if (activeView !== 'word-form-view' && activeView !== 'search-view') {
         rebuildQueueFromWords();
       }
     }
@@ -6502,7 +6672,7 @@ function bindEvents() {
     state.preserveDueOrderOnQueuedSync = false;
     state.lastLoadFailed = false;
     clearToken();
-    const droppedReports = reportsManager.clearAllForTokenChange();
+    reportsManager.clearStatusCacheForTokenChange();
     clearReportSessionState();
     stopAllAudio();
     audioManager.clearCache().catch(() => {});
@@ -6536,11 +6706,7 @@ function bindEvents() {
     closeSettings();
     updateSyncIndicator();
     showView('setup-view');
-    if (droppedReports > 0) {
-      showToast(`已清除本機權杖（已放棄 ${droppedReports} 則未送出的回報）`, 4000);
-    } else {
-      showToast('已清除本機權杖');
-    }
+    showToast('已清除本機權杖');
   });
 
   // T-013 #17：按「看下一個意思」切換後 350ms 內，在卡片背面以 capture 階段忽略所有滑鼠／觸控點擊（鍵盤操作不受影響）

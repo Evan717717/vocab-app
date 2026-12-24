@@ -761,10 +761,10 @@ test('T-014 AC-06 & AC-07: 離線佇列重開依序補送、422 視為成功、4
 });
 
 // ============================================================================
-// AC-09：清除與更換權杖時不可將舊回報送到新帳號
+// AC-09：清除與更換權杖時保留未送出回報（PR #26 F4 規格澄清），僅清已回報清單快取，新權杖驗證後補送
 // ============================================================================
 
-test('T-014 AC-09: 清除與更換權杖時清空未送出回報，絕不送到新權杖帳號', async () => {
+test('T-014 AC-09: 清除與更換權杖時保留未送出回報並以新權杖補送，僅清已回報清單快取且不顯示已放棄', async () => {
   const fakeWord = {
     id: 'w-kestrel',
     word: 'kestrel',
@@ -797,36 +797,35 @@ test('T-014 AC-09: 清除與更換權杖時清空未送出回報，絕不送到�
     return makeGhJsonRes({}, 404);
   };
 
-  // 1. 離線存一則回報 -> 更換成 tok-B -> 絕不可用 tok-B 送出舊回報
+  // 1. 離線存一則回報 -> 清除權杖 -> 保留未送出回報、清除狀態快取、不提示已放棄
   const app = await bootApp({
     initialStorage: {
       vocab_app_v1_token: 'tok-A',
       vocab_app_v1_meta: JSON.stringify({ mode: 'github' }),
+      [REPORT_STATUS_KEY]: JSON.stringify({ remoteOpenWordIds: ['w-old'], recentSent: {} }),
       [PENDING_REPORTS_KEY]: JSON.stringify([
-        createReportPayload({ word: fakeWord, kinds: ['other'], comment: 'secret-A', marks: [], randomSuffix: 'aaa111' }),
+        createReportPayload({ word: fakeWord, kinds: ['other'], comment: 'pending-1', marks: [], randomSuffix: 'aaa111' }),
       ]),
     },
     fetchImpl,
     onLine: false,
   });
 
-  app.setOnline(false);
-  app.byId.get('settings-token-input').value = 'tok-B';
-  app.byId.get('settings-save-token-btn').click();
-  await flush(15);
-
-  assert.equal(reportPutTokens.length, 0, '更換權杖後絕不可將舊權杖回報送到新帳號');
-  assert.match(app.byId.get('toast').textContent, /已放棄 1 則舊權杖未送出的回報/);
-
-  // 2. 清除權杖時亦清空未送出回報並在提示說明
-  app.localStorage.setItem(PENDING_REPORTS_KEY, JSON.stringify([
-    createReportPayload({ word: fakeWord, kinds: ['other'], comment: 'secret-B', marks: [], randomSuffix: 'bbb222' }),
-  ]));
   app.byId.get('settings-clear-token-btn').click();
   await flush(5);
-  assert.equal(app.localStorage.getItem(PENDING_REPORTS_KEY), null);
-  assert.match(app.byId.get('toast').textContent, /已放棄 1 則未送出的回報/);
+  assert.equal(JSON.parse(app.localStorage.getItem(PENDING_REPORTS_KEY) || '[]').length, 1, '清除權杖須保留未送出回報');
+  assert.equal(app.localStorage.getItem(REPORT_STATUS_KEY), null, '已回報清單快取應清除');
+  assert.doesNotMatch(app.byId.get('toast').textContent, /已放棄/);
+
+  // 2. 連線後填入新權杖 -> 驗證成功後自動補送，不提示已放棄
   app.setOnline(true);
+  app.byId.get('settings-token-input').value = 'tok-B';
+  app.byId.get('settings-save-token-btn').click();
+  await flush(18);
+
+  assert.deepEqual(reportPutTokens, ['Bearer tok-B']);
+  assert.equal(JSON.parse(app.localStorage.getItem(PENDING_REPORTS_KEY) || '[]').length, 0);
+  assert.doesNotMatch(app.byId.get('toast').textContent, /已放棄/);
 });
 
 // ============================================================================

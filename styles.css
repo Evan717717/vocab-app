@@ -3244,6 +3244,10 @@ textarea:focus-visible {
   color: var(--ink);
   overflow-wrap: anywhere;
   word-break: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 
 .report-cancel-btn {
@@ -3619,6 +3623,23 @@ textarea:focus-visible {
     min-height: 44px;
   }
 }
+
+@media (max-height: 360px) {
+  .report-view {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .report-scroll {
+    flex: 0 0 auto;
+    overflow: visible;
+  }
+
+  .report-comment-input {
+    min-height: 72px;
+  }
+}
+
 
 
 
