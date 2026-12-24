@@ -253,6 +253,7 @@ export function tokenizeMixedLine(rawLine) {
  * @param {object} [options]
  * @param {string[]} [options.pictures]
  * @param {boolean} [options.hasUnseenSenses]
+ * @param {boolean} [options.hasNoRevealedSenses]
  * @param {(rawLine: string) => ({ zh?: string, chunks?: Array<{en: string, zh: string}>, grammar?: string[] }|null)} [options.getExampleNote]
  * @param {(rawLine: string) => (string|null)} [options.getCachedTranslation]
  * @returns {Array<object>}
@@ -260,6 +261,7 @@ export function tokenizeMixedLine(rawLine) {
 export function buildReportSections(word, {
   pictures = [],
   hasUnseenSenses = false,
+  hasNoRevealedSenses = false,
   getExampleNote = null,
   getCachedTranslation = null,
 } = {}) {
@@ -350,13 +352,16 @@ export function buildReportSections(word, {
       return { lineIndex, rawLine, tokens };
     });
     if (segIds.length > 0) {
+      const collapseMeaning = Boolean(hasNoRevealedSenses || hasUnseenSenses);
       sections.push({
         id: 'sec-meaning',
         field: 'meaning',
         title: '解釋',
         kind: 'text',
-        collapsedByDefault: Boolean(hasUnseenSenses),
-        collapseHint: hasUnseenSenses ? '還有未看過的意思，先收合避免破題' : '',
+        collapsedByDefault: collapseMeaning,
+        collapseHint: hasNoRevealedSenses
+          ? '先收合避免破題'
+          : (hasUnseenSenses ? '還有未看過的意思，先收合避免破題' : ''),
         lines,
         segmentIds: segIds,
       });
@@ -425,7 +430,8 @@ export function buildReportSections(word, {
       field: 'picture',
       title: '記憶小圖',
       kind: 'pictures',
-      collapsedByDefault: false,
+      collapsedByDefault: Boolean(hasNoRevealedSenses),
+      collapseHint: hasNoRevealedSenses ? '先收合避免破題' : '',
       items,
       segmentIds: segIds,
     });
@@ -502,7 +508,8 @@ export function buildReportSections(word, {
         field,
         title,
         kind: 'text',
-        collapsedByDefault: false,
+        collapsedByDefault: Boolean(hasNoRevealedSenses),
+        collapseHint: hasNoRevealedSenses ? '先收合避免破題' : '',
         lines,
         segmentIds: segIds,
       });

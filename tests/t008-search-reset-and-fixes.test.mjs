@@ -273,7 +273,7 @@ async function bootApp({
     'front-sky', 'front-plant', 'back-sky', 'back-plant',
     'front-level', 'front-due', 'front-word', 'front-pos', 'front-speak-btn',
     'back-word', 'back-pos', 'back-level', 'back-edit-btn', 'back-speak-word-btn',
-    'back-meaning', 'back-example-section', 'back-example', 'back-example-translation',
+    'back-sense-reveal-btn', 'back-meaning', 'back-example-section', 'back-example', 'back-example-translation',
     'back-translate-example-btn', 'back-speak-example-btn',
     'back-similar-section', 'back-similar',
     'back-note-section', 'back-note',
@@ -686,10 +686,11 @@ test('T-008 AC-05 / AC-06: 搜尋編輯保留搜尋與捲動、不改今日卡�
     await app.el('word-form').dispatchEvent('submit');
     await new Promise((r) => setTimeout(r, 25));
 
-    // 回今日：順序與翻面不變（仍是正面 alpha），翻面後看到新解釋
+    // 回今日：順序與翻面不變（仍是正面 alpha），翻面點開後看到新解釋
     await app.el('nav-today-btn').click();
     assert.equal(app.el('front-word').textContent, 'alpha');
     assert.equal(app.el('card-front').classList.contains('hidden'), false, '翻面狀態不可被改變');
+    await app.el('back-sense-reveal-btn').click();
     assert.equal(app.el('back-meaning').textContent, '第一張（搜尋修改）');
 
     // 4. 卡片背面開啟編輯：不可顯示「重來」按鈕

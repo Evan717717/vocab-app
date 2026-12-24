@@ -631,10 +631,15 @@ test('T-014 AC-03/AC-05/AC-08/AC-16: 回報頁送出條件、500 字上限、防
   assert.equal(app.byId.get('report-view').classList.contains('hidden'), false);
   assert.equal(commentEl.value.length, 500);
 
-  // 清空文字並圈選「解釋」兩段
+  // 清空文字並展開「解釋」（T-015 #13：未點開解釋時預設收合）後圈選兩段
   commentEl.value = '補充說明';
   commentEl.dispatchEvent({ type: 'input', target: commentEl });
-  const meaningBlock = app.byId.get('report-sections').children.find((c) => c.dataset.reportField === 'meaning');
+  let meaningBlock = app.byId.get('report-sections').children.find((c) => c.dataset.reportField === 'meaning');
+  const expandMeaningBtn = meaningBlock.querySelector('.report-section-action-btn');
+  if (expandMeaningBtn && expandMeaningBtn.textContent === '顯示') {
+    expandMeaningBtn.click();
+    meaningBlock = app.byId.get('report-sections').children.find((c) => c.dataset.reportField === 'meaning');
+  }
   const segBtns = meaningBlock.querySelectorAll('.report-seg-btn');
   segBtns[0].click();
   segBtns[1].click();
@@ -1091,9 +1096,10 @@ test('T-014 #28 & #29: backfillPicturesCache 只補未快取的圖，且 sw.js �
   assert.deepEqual(fetchedUrls, ['https://example.test/vocab-app/img/pics/coin.svg']);
   assert.ok(cachedMap.has('https://example.test/vocab-app/img/pics/coin.svg'));
 
-  // #29：sw.js 升至 v12，納入 ./js/reports.js，圖快取名稱不變
+  // #29：sw.js 升至 v12 以上，納入 ./js/reports.js，圖快取名稱不變
   const swText = fs.readFileSync(path.join(repoRoot, 'sw.js'), 'utf8');
-  assert.match(swText, /const CACHE_NAME = 'vocab-app-shell-v12';/);
+  const verMatch = swText.match(/const CACHE_NAME = 'vocab-app-shell-v(\d+)';/);
+  assert.ok(verMatch && Number(verMatch[1]) >= 12, 'CACHE_NAME 應為 v12 以上');
   assert.match(swText, /const PICS_CACHE_NAME = 'vocab-app-pics-v1';/);
   assert.match(swText, /'\.\/js\/reports\.js'/);
 });

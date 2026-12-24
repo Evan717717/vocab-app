@@ -345,7 +345,7 @@ async function mountApp({
     'review-view', 'flashcard', 'card-front', 'card-back',
     'front-level', 'front-due', 'front-word', 'front-pos', 'front-speak-btn',
     'back-word', 'back-pos', 'back-level', 'back-edit-btn', 'back-speak-word-btn',
-    'back-meaning', 'back-example-section', 'back-example', 'back-speak-example-btn',
+    'back-sense-reveal-btn', 'back-meaning', 'back-example-section', 'back-example', 'back-speak-example-btn',
     'back-similar-section', 'back-similar',
     'back-note-section', 'back-note',
     'back-detail-section', 'back-detail',
@@ -1146,6 +1146,7 @@ test('AC-18: 編輯後取消（畫面內確認）與沒修改就儲存，資料�
     await app.el('word-form-discard-confirm-btn').click();
     assert.equal(app.el('review-view').classList.contains('hidden'), false);
     assert.equal(app.el('card-back').classList.contains('hidden'), false);
+    await app.el('back-sense-reveal-btn').click();
     assert.equal(app.el('back-meaning').textContent, '補助金');
     assert.equal(gh.getPutCount(), 0);
     assert.deepEqual(gh.getWords(), initial);

@@ -608,6 +608,8 @@ test('PR #22 審查 #3: 加入單字卡或編輯途中 senses.json 順序變更�
   byId.get('word-form-cancel-btn').click();
   await flush(6);
   assert.equal(byId.get('back-sense-label').textContent, '第 1 個意思，共 2 個', '配對更新後返回應從第 1 個意思重新開始');
+  assert.equal(byId.get('back-sense-reveal-btn').classList.contains('hidden'), false, '新的第 1 個意思應先蓋住');
+  byId.get('back-sense-reveal-btn').click({ detail: 0 });
   assert.equal(byId.get('back-meaning').textContent, '心懷', '新的第 1 個意思應為心懷');
 
   // 切到新的第 2 個意思（港口），確認原本蓋住、沒有誤露解釋
@@ -618,7 +620,7 @@ test('PR #22 審查 #3: 加入單字卡或編輯途中 senses.json 順序變更�
   assert.equal(byId.get('back-meaning').classList.contains('hidden'), true, '新的第 2 個意思不可直接露出解釋');
 
   // 同樣測試編輯畫面：看過第 2 個意思 -> 開編輯 -> 期間同步換回 v1 -> 取消返回應回到第 1 個意思
-  byId.get('back-sense-reveal-btn').click();
+  byId.get('back-sense-reveal-btn').click({ detail: 0 });
   assert.equal(byId.get('back-meaning').textContent, '港口');
   byId.get('back-edit-btn').click();
   await flush(6);
@@ -641,6 +643,8 @@ test('PR #22 審查 #3: 加入單字卡或編輯途中 senses.json 順序變更�
   byId.get('word-form-cancel-btn').click();
   await flush(6);
   assert.equal(byId.get('back-sense-label').textContent, '第 1 個意思，共 2 個', '編輯取消返回時若配對變更也應從第 1 個意思重來');
+  assert.equal(byId.get('back-sense-reveal-btn').classList.contains('hidden'), false, '重來後第 1 個意思應先蓋住');
+  byId.get('back-sense-reveal-btn').click({ detail: 0 });
   assert.equal(byId.get('back-meaning').textContent, '港口');
 });
 
@@ -758,6 +762,8 @@ test('PR #22 審查 #4: 切到搜尋與新增分頁再回今日，保留目前�
   byId.get('nav-today-btn').click();
   await flush(6);
   assert.equal(byId.get('back-sense-label').textContent, '第 1 個意思，共 3 個', '配對資料更新後回今日應從第 1 個意思重來');
+  assert.equal(byId.get('back-sense-reveal-btn').classList.contains('hidden'), false, '重來後第 1 個意思應先蓋住');
+  byId.get('back-sense-reveal-btn').click({ detail: 0 });
   assert.equal(byId.get('back-meaning').textContent, '庇護');
 });
 
