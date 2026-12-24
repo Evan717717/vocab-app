@@ -5,22 +5,22 @@
 - 專案根目錄：GitHub `Evan717717/vocab-app`（公開）
 - 資料 repo：`Evan717717/vocab-data`（Private）
 - 正式規格：docs/SPEC.md
-- 目前階段：T-014 已完成 PR #26 審查修正（F1～F5 與小項目），待 PM 複審
-- 更新時間：2026-12-24T11:40+08:00
+- 目前階段：T-015 已完成 PR #28 審查修正（F1、F2），221/221 測試通過，待 PM 複審
+- 更新時間：2026-12-24T17:09+08:00
 - 協調方式：改由 Claude Projects 的協調者（coordinator）帶多個討論串（threads）；開場簡報見 .ai/handoffs/H-003.md
 
 ## 寫入持有人
 
-- 狀態：T-014 已由 Antigravity（Gemini）於 `task/T-014` 完成初版與 PR #26 審查修正（F1～F5），交回 PM（Claude）複審
-- 基準：`origin/claude/project-thread-bbk9v2` 最新版（`a93a156`，程式同 main `1fceb00`）
-- 最後寫入：Antigravity（Gemini），完成 PR #26 審查修正與驗證
+- 狀態：T-015 由 Antigravity 完成 PR #28 審查修正並推至 `task/T-015`，待 PM 複審
+- 基準：`origin/claude/project-thread-bbk9v2` 最新版（`6e06206`，程式同 main `f7fd689`）
+- 最後寫入：Antigravity（Gemini），完成 PR #28 F1、F2 修正並更新 H-019
 
 ## 當前焦點
 
-- 目前任務：.ai/tasks/T-014.md
-- 最新交接：.ai/handoffs/H-018.md（T-014 卡片問題回報頁＋欄位逐組合併＋PR #26 審查修正）
-- 待使用者：實機驗收 T-001 AC-04、T-002 AC-09、T-003 AC-20 與 AC-21、T-004 AC-10、T-005 AC-14、T-006 AC-12、T-007 AC-13、T-008 AC-16、T-009 AC-06、T-010 AC-15、T-011 AC-14、T-012 AC-21、T-013 AC-15、T-014 AC-20（合併上線後）；確認 33 組重複（vocab-data/IMPORT-REPORT.md）
-- 下一個具體動作：PM（Claude）複審 PR #26；通過合併上線時同步啟用凌晨處理回報，並由 Evan 實機驗收 AC-20
+- 目前任務：.ai/tasks/T-015.md
+- 最新交接：.ai/handoffs/H-019.md（T-015 翻到背面先看例句，點了才顯示解釋；含 PR #28 F1、F2 修正）
+- 待使用者：實機驗收 T-001 AC-04、T-002 AC-09、T-003 AC-20 與 AC-21、T-004 AC-10、T-005 AC-14、T-006 AC-12、T-007 AC-13、T-008 AC-16、T-009 AC-06、T-010 AC-15、T-011 AC-14、T-012 AC-21、T-013 AC-15、T-014 AC-20、T-015 AC-13；確認 33 組重複（vocab-data/IMPORT-REPORT.md）
+- 下一個具體動作：PM（Claude）複審 PR #28，合併上線後由 Evan 實機驗收 AC-13
 
 ## 任務索引
 
@@ -39,4 +39,5 @@
 | T-011 | 拆句子與例句文法說明 | 已合併上線，AC-14 待實機驗收 | PR #20 | .ai/tasks/T-011.md |
 | T-012 | 一次看一個意思，每一句例句各自能唸 | 已合併上線，AC-21 待實機驗收 | PR #22 | .ai/tasks/T-012.md |
 | T-013 | 卡片背面記憶小圖，並修正連按「看下一個意思」 | 已合併上線，AC-15 待實機驗收 | PR #24 | .ai/tasks/T-013.md |
-| T-014 | 在卡片上圈選問題並回報；修正內容與複習紀錄不互相蓋掉 | PR 待審查，AC-20 待實機驗收 | Antigravity → PM | .ai/tasks/T-014.md |
+| T-014 | 在卡片上圈選問題並回報；修正內容與複習紀錄不互相蓋掉 | 已合併上線，AC-20 待實機驗收 | PR #26 | .ai/tasks/T-014.md |
+| T-015 | 翻到背面先看例句，點了才顯示解釋 | PR 待審查（AC-13 待實機驗收） | Antigravity → PM | .ai/tasks/T-015.md |

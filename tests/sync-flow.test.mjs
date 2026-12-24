@@ -369,7 +369,7 @@ async function mountApp({
     'review-view', 'flashcard', 'card-front', 'card-back',
     'front-level', 'front-due', 'front-word', 'front-pos', 'front-speak-btn',
     'back-word', 'back-pos', 'back-level', 'back-speak-word-btn',
-    'back-meaning', 'back-example-section', 'back-example', 'back-speak-example-btn',
+    'back-sense-reveal-btn', 'back-meaning', 'back-example-section', 'back-example', 'back-speak-example-btn',
     'back-similar-section', 'back-similar',
     'back-note-section', 'back-note',
     'back-detail-section', 'back-detail',
@@ -736,8 +736,9 @@ test('Issue 4: 同步後更新 dueQueue 與畫面卡片，移除不到期卡片�
     // 畫面上的 beta 必須立刻更新為 Lv.2 與新解釋，且 gamma 已移除（今日剩 1 張）
     assert.equal(app.el('front-word').textContent, 'beta');
     assert.equal(app.el('front-level').textContent, 'Lv. 2');
-    assert.equal(app.el('back-meaning').textContent, '他機更新後的解釋 B');
     assert.equal(app.el('remaining-badge').textContent, '今日剩 1 張');
+    await app.el('back-sense-reveal-btn').click();
+    assert.equal(app.el('back-meaning').textContent, '他機更新後的解釋 B');
 
     // 接著複習 beta（按「記得」→ Lv.2 升 Lv.3，且保留「他機更新後的解釋 B」）
     app.setNow('2027-01-10T10:07:00.000Z');
@@ -811,6 +812,7 @@ test('Issue 5b: App 回到前景且日期已變，連線時先同步再重建清
     // 應該已同步最新資料並重建今日清單
     assert.equal(app.getActiveView(), 'review-view');
     assert.equal(app.el('front-word').textContent, 'alpha');
+    await app.el('back-sense-reveal-btn').click();
     assert.equal(app.el('back-meaning').textContent, '隔天同步到的新解釋');
 
     // 測試離線跨日回到前景（pageshow）：先把 alpha 改成明天（1/13）到期並離線

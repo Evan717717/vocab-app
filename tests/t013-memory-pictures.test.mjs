@@ -557,10 +557,13 @@ test('T-013 AC-03: 清除與更換權杖（含慢網路）不殘留舊帳號記�
     },
   });
 
-  // 帳號 A 應顯示 2 張圖
+  // 帳號 A 應顯示 2 張圖（T-015：點開解釋後顯示記憶小圖）
   byId.get('flashcard').click();
   await flush(4);
   assert.equal(byId.get('back-plant-stage').classList.contains('has-pics'), true);
+  assert.equal(byId.get('back-pics').querySelectorAll('img').length, 0);
+  byId.get('back-sense-reveal-btn').click();
+  await flush(2);
   assert.equal(byId.get('back-pics').querySelectorAll('img').length, 2);
 
   // 更換為帳號 B（B 的 pictures/ 網路很慢）-> 立刻不殘留 A 的圖
@@ -630,12 +633,15 @@ test('T-013 AC-04 & AC-05: 背面資料更新延後至重新翻面/換卡；編�
   assert.equal(byId.get('back-plant-stage').classList.contains('has-pics'), false, 'AC-04：在背面時資料更新不可當場改版面');
   assert.equal(byId.get('back-pics').querySelectorAll('img').length, 0);
 
-  // 翻回正面再翻回背面 -> 套用新圖
+  // 翻回正面再翻回背面 -> 套用新圖（T-015：點開解釋後顯示）
   byId.get('flashcard').click();
   await flush(3);
   byId.get('flashcard').click();
   await flush(3);
   assert.equal(byId.get('back-plant-stage').classList.contains('has-pics'), true, 'AC-04：重新翻面後應套用');
+  assert.equal(byId.get('back-pics').querySelectorAll('img').length, 0);
+  byId.get('back-sense-reveal-btn').click({ detail: 0 });
+  await flush(2);
   assert.equal(byId.get('back-pics').querySelectorAll('img').length, 2);
 
   // AC-05：編輯拼字改為不同 -> 不顯示圖
@@ -675,9 +681,15 @@ test('T-013 AC-04 & AC-05: 背面資料更新延後至重新翻面/換卡；編�
   await sleep(450);
   byId.get('remember-btn').click();
   await flush(6);
+  byId.get('flashcard').click();
+  byId.get('back-sense-reveal-btn').click();
+  await flush(2);
   assert.equal(byId.get('back-pics').querySelectorAll('img').length, 1);
   byId.get('undo-btn').click();
   await flush(6);
+  byId.get('flashcard').click();
+  byId.get('back-sense-reveal-btn').click();
+  await flush(2);
   assert.equal(byId.get('back-pics').querySelectorAll('img').length, 2);
 });
 
@@ -733,9 +745,12 @@ test('T-013 AC-07 & AC-12: 切意思圖不變、連按 350ms capture 攔截背�
     },
   });
 
-  // 翻到背面
+  // 翻到背面並點開第 1 個意思（T-015：點開任一意思後顯示記憶小圖）
   byId.get('flashcard').click();
   await flush(4);
+  assert.equal(byId.get('back-pics').querySelectorAll('img').length, 0);
+  byId.get('back-sense-reveal-btn').click({ detail: 0 });
+  await flush(2);
   const initialImgs = byId.get('back-pics').querySelectorAll('img');
   assert.equal(initialImgs.length, 2);
   assert.equal(initialImgs[0].getAttribute('alt'), '');
@@ -808,11 +823,14 @@ test('T-013 AC-13 & #13: 範例模式內建 2/1/0 張圖不連線 GitHub；預�
 
   assert.equal(externalUrls.length, 0, '範例模式不可連線 GitHub 或任何外部網址');
 
-  // 走完 3 張範例卡，統計圖片張數應為 {2, 1, 0}
+  // 走完 3 張範例卡，點開解釋後統計圖片張數應為 {2, 1, 0}
   const counts = [];
   for (let i = 0; i < 3; i += 1) {
     byId.get('flashcard').click();
     await flush(3);
+    assert.equal(byId.get('back-pics').querySelectorAll('img').length, 0, '點開前不可顯示記憶小圖');
+    byId.get('back-sense-reveal-btn').click({ detail: 0 });
+    await flush(2);
     const imgs = byId.get('back-pics').querySelectorAll('img');
     counts.push(imgs.length);
     for (const img of imgs) {

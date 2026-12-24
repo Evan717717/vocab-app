@@ -289,16 +289,20 @@ const state = {
   activeSensesSignature: '',
   senseCardId: null,
   senseIndex: 0,
-  senseRevealed: new Set([0]),
+  senseRevealed: new Set(),
   senseLineStates: new Map(),
   pendingSensesRefresh: false,
+  backDisplayedWord: null,
+  pendingBackCardRefresh: false,
   targetHighlightSeq: 0,
   suppressCardFlipUntil: 0,
   suppressBackClicksUntil: 0,
+  revealTouchGuardUntil: 0,
   reportReturnTouchGuardUntil: 0,
   lastSenseNextClickAt: 0,
   todayReturnSnapshot: null,
   renderedBackPicsKey: '',
+  renderedCardPicsList: [],
   pendingPicturesRefresh: false,
   renderedReportedBadgeKey: '',
   pendingReportedBadgeRefresh: false,
@@ -317,6 +321,8 @@ const state = {
 
 const SENSE_DOUBLE_CLICK_GUARD_MS = 350;
 const REPORT_RETURN_TOUCH_GUARD_MS = 700;
+const REVEAL_BTN_TEXT_WITH_EXAMPLE = '先看例句猜猜看，再點這裡看意思';
+const REVEAL_BTN_TEXT_NO_EXAMPLE = '先想想看，再點這裡看意思';
 
 let modeLoadSeq = 0;
 let activeTokenSaveSeq = 0;
@@ -2312,13 +2318,56 @@ function renderCardPlant(word, { grow = false } = {}) {
   }
 }
 
-function renderCardPictures(word, { force = false } = {}) {
+function isAnyMeaningRevealed() {
+  return state.senseRevealed.size > 0;
+}
+
+function renderCardExtraSections(word) {
+  const revealed = Boolean(word && isAnyMeaningRevealed());
+  if (el['back-similar-section']) {
+    if (revealed && word.similar && word.similar.trim()) {
+      if (el['back-similar']) el['back-similar'].textContent = word.similar;
+      el['back-similar-section'].classList.remove('hidden');
+    } else {
+      if (el['back-similar']) el['back-similar'].textContent = '';
+      el['back-similar-section'].classList.add('hidden');
+    }
+  }
+
+  if (el['back-note-section']) {
+    if (revealed && word.note && word.note.trim()) {
+      if (el['back-note']) el['back-note'].innerHTML = renderMarkdown(word.note);
+      el['back-note-section'].classList.remove('hidden');
+    } else {
+      if (el['back-note']) el['back-note'].innerHTML = '';
+      el['back-note-section'].classList.add('hidden');
+    }
+  }
+
+  if (el['back-detail-section']) {
+    if (revealed && word.detail && word.detail.trim()) {
+      if (el['back-detail']) el['back-detail'].innerHTML = renderMarkdown(word.detail);
+      el['back-detail-section'].classList.remove('hidden');
+    } else {
+      if (el['back-detail']) el['back-detail'].innerHTML = '';
+      el['back-detail-section'].classList.add('hidden');
+    }
+  }
+}
+
+function renderCardPictures(word, { force = false, useSnapshot = false } = {}) {
   const picsEl = el['back-pics'];
   const stageEl = el['back-plant-stage'];
   if (!picsEl || !stageEl) return;
 
-  const pics = word ? picturesManager.getWordPicturesSync(word, getCurrentMode()) : [];
-  const nextKey = `${word?.id || ''}|${pics.join(',')}`;
+  const pics = useSnapshot
+    ? [...state.renderedCardPicsList]
+    : (word ? picturesManager.getWordPicturesSync(word, getCurrentMode()) : []);
+  if (!useSnapshot) {
+    state.renderedCardPicsList = [...pics];
+  }
+  const revealed = isAnyMeaningRevealed();
+  const nextKey = `${word?.id || ''}|${revealed ? '1' : '0'}|${pics.join(',')}`;
   if (!force && nextKey === state.renderedBackPicsKey) {
     return;
   }
@@ -2334,7 +2383,16 @@ function renderCardPictures(word, { force = false } = {}) {
     return;
   }
 
+  // T-015 #3 & #14：有小圖的卡片預留植物區高度（has-pics），點開前不放入圖片、不透露圖檔，點開後高度不變
   stageEl.classList.add('has-pics');
+  if (!revealed) {
+    picsEl.classList.add('hidden');
+    if (stageEl.dataset) {
+      delete stageEl.dataset.picCount;
+    }
+    return;
+  }
+
   if (stageEl.dataset) {
     stageEl.dataset.picCount = String(pics.length);
   }
@@ -2368,13 +2426,15 @@ function refreshCurrentCardPictures() {
   if (!currentWord || state.renderedCardId !== currentWord.id) return;
 
   const pics = picturesManager.getWordPicturesSync(currentWord, 'github');
-  const nextKey = `${currentWord.id}|${pics.join(',')}`;
-  if (nextKey === state.renderedBackPicsKey) {
+  const currentListKey = state.renderedCardPicsList.join(',');
+  const nextListKey = pics.join(',');
+  const nextKey = `${currentWord.id}|${isAnyMeaningRevealed() ? '1' : '0'}|${nextListKey}`;
+  if (nextKey === state.renderedBackPicsKey && currentListKey === nextListKey) {
     state.pendingPicturesRefresh = false;
     return;
   }
 
-  // T-013 #4：正在看背面時不要當場改版面，等換卡或重新翻面才套用
+  // T-013 #4 & T-015 AC-06：正在看背面時不要當場改版面，等換卡或重新翻面才套用
   if (state.isFlipped) {
     state.pendingPicturesRefresh = true;
     return;
@@ -2488,11 +2548,12 @@ function computeWordContentKey(word) {
 function resetSenseSessionState(cardId = null) {
   state.senseCardId = cardId;
   state.senseIndex = 0;
-  state.senseRevealed = new Set([0]);
+  state.senseRevealed = new Set();
   state.senseLineStates = new Map();
   state.pendingSensesRefresh = false;
   state.lastSenseNextClickAt = 0;
   state.suppressBackClicksUntil = 0;
+  state.revealTouchGuardUntil = 0;
   state.todayReturnSnapshot = null;
   state.targetHighlightSeq += 1;
 }
@@ -2684,9 +2745,8 @@ function renderSenseBackView(word, { restoreLineStates = null } = {}) {
   }
 
   const hasExamples = Array.isArray(sense.lines) && sense.lines.length > 0;
-  const isRevealed = state.senseRevealed.has(idx) || !hasExamples;
+  const isRevealed = state.senseRevealed.has(idx);
   if (isRevealed) {
-    state.senseRevealed.add(idx);
     el['back-sense-reveal-btn']?.classList.add('hidden');
     if (el['back-meaning']) {
       el['back-meaning'].textContent = sense.zh;
@@ -2694,7 +2754,9 @@ function renderSenseBackView(word, { restoreLineStates = null } = {}) {
     }
   } else {
     if (el['back-sense-reveal-btn']) {
-      el['back-sense-reveal-btn'].textContent = '先看例句猜猜看，再點這裡看意思';
+      el['back-sense-reveal-btn'].textContent = hasExamples
+        ? REVEAL_BTN_TEXT_WITH_EXAMPLE
+        : REVEAL_BTN_TEXT_NO_EXAMPLE;
       el['back-sense-reveal-btn'].classList.remove('hidden');
     }
     if (el['back-meaning']) {
@@ -2722,7 +2784,6 @@ function renderGeneralBackView(word, { hasValidSenses = false } = {}) {
   el['back-sense-nav']?.classList.add('hidden');
   if (el['back-sense-tabs']) el['back-sense-tabs'].innerHTML = '';
   el['back-sense-pos']?.classList.add('hidden');
-  el['back-sense-reveal-btn']?.classList.add('hidden');
   el['back-sense-next-wrap']?.classList.add('hidden');
 
   el['back-pos']?.classList.remove('hidden');
@@ -2734,9 +2795,27 @@ function renderGeneralBackView(word, { hasValidSenses = false } = {}) {
   });
   el['back-senses-pending-hint']?.classList.toggle('hidden', !showPending);
 
-  if (el['back-meaning']) {
-    el['back-meaning'].textContent = word.meaning || '（尚未填寫解釋）';
-    el['back-meaning'].classList.remove('hidden');
+  const hasExamples = groupExampleLines(word?.example || '').length > 0;
+  const isRevealed = state.senseRevealed.has(0);
+  if (isRevealed) {
+    el['back-sense-reveal-btn']?.classList.add('hidden');
+    if (el['back-meaning']) {
+      el['back-meaning'].textContent = (word.meaning && word.meaning.trim())
+        ? word.meaning
+        : '（尚未填寫解釋）';
+      el['back-meaning'].classList.remove('hidden');
+    }
+  } else {
+    if (el['back-sense-reveal-btn']) {
+      el['back-sense-reveal-btn'].textContent = hasExamples
+        ? REVEAL_BTN_TEXT_WITH_EXAMPLE
+        : REVEAL_BTN_TEXT_NO_EXAMPLE;
+      el['back-sense-reveal-btn'].classList.remove('hidden');
+    }
+    if (el['back-meaning']) {
+      el['back-meaning'].textContent = '';
+      el['back-meaning'].classList.add('hidden');
+    }
   }
 
   renderBackExample(word);
@@ -2747,31 +2826,52 @@ function renderCardSenseOrGeneralBack(word, { preserveSenseState = null } = {}) 
   state.activeSenses = info.multiSenses;
   state.activeSensesSignature = info.signature;
 
+  const nextSenseCount = info.multiSenses ? info.multiSenses.length : 1;
+  const prevSenseCount = preserveSenseState
+    ? (Number.isInteger(preserveSenseState.senseCount) ? preserveSenseState.senseCount : 1)
+    : null;
+  const sameCard = Boolean(
+    preserveSenseState
+    && (!preserveSenseState.cardId || preserveSenseState.cardId === word.id),
+  );
+  const canPreserveReveal = Boolean(
+    sameCard
+    && prevSenseCount === nextSenseCount
+    && (!info.multiSenses || preserveSenseState.sensesSignature === info.signature),
+  );
+
   let preserved = false;
-  if (info.multiSenses) {
-    const canPreserve = Boolean(
-      preserveSenseState
-      && (!preserveSenseState.cardId || preserveSenseState.cardId === word.id)
-      && (!preserveSenseState.contentKey || preserveSenseState.contentKey === computeWordContentKey(word))
-      && preserveSenseState.sensesSignature === info.signature
-      && Number.isInteger(preserveSenseState.senseIndex)
-      && preserveSenseState.senseIndex >= 0
-      && preserveSenseState.senseIndex < info.multiSenses.length
+  if (canPreserveReveal) {
+    state.senseCardId = word.id;
+    state.senseRevealed = new Set(
+      [...(preserveSenseState.senseRevealed || [])].filter(
+        (i) => Number.isInteger(i) && i >= 0 && i < nextSenseCount,
+      ),
     );
-    if (canPreserve) {
-      state.senseCardId = word.id;
-      state.senseIndex = preserveSenseState.senseIndex;
-      state.senseRevealed = new Set(preserveSenseState.senseRevealed || [0]);
-      state.senseRevealed.add(0);
-      state.senseLineStates = new Map(preserveSenseState.senseLineStates || []);
-      state.pendingSensesRefresh = false;
-      preserved = true;
+    state.pendingSensesRefresh = false;
+    if (info.multiSenses) {
+      state.senseIndex = Number.isInteger(preserveSenseState.senseIndex)
+        ? Math.min(Math.max(preserveSenseState.senseIndex, 0), nextSenseCount - 1)
+        : 0;
+      const sameLines = Boolean(
+        (!preserveSenseState.contentKey || preserveSenseState.contentKey === computeWordContentKey(word))
+        && preserveSenseState.sensesSignature === info.signature,
+      );
+      state.senseLineStates = sameLines
+        ? new Map(preserveSenseState.senseLineStates || [])
+        : new Map();
     } else {
-      resetSenseSessionState(word.id);
+      state.senseIndex = 0;
+      state.senseLineStates = new Map();
     }
-    renderSenseBackView(word);
+    preserved = true;
   } else {
     resetSenseSessionState(word.id);
+  }
+
+  if (info.multiSenses) {
+    renderSenseBackView(word);
+  } else {
     renderGeneralBackView(word, { hasValidSenses: info.hasValidSenses });
   }
   return preserved;
@@ -2817,16 +2917,50 @@ function switchSense(nextIndex, { fromNextBtn = false, focusActiveTab = false } 
   }
 }
 
+function getBackDisplayedWord() {
+  const current = state.dueQueue[0] || null;
+  if (state.backDisplayedWord && current && state.backDisplayedWord.id === current.id) {
+    return state.backDisplayedWord;
+  }
+  return current;
+}
+
 function handleRevealSenseMeaning() {
-  if (!state.activeSenses || state.activeSenses.length < 2) return;
-  const sense = state.activeSenses[state.senseIndex];
-  if (!sense) return;
-  state.senseRevealed.add(state.senseIndex);
-  el['back-sense-reveal-btn']?.classList.add('hidden');
-  if (el['back-meaning']) {
-    el['back-meaning'].textContent = sense.zh;
-    el['back-meaning'].classList.remove('hidden');
-    el['back-meaning'].focus?.();
+  const word = getBackDisplayedWord();
+  if (!word) return;
+  const backScroll = el['card-back']?.querySelector?.('.back-scroll');
+  const prevScrollTop = backScroll ? (backScroll.scrollTop || 0) : 0;
+  const wasAnyRevealed = isAnyMeaningRevealed();
+
+  if (state.activeSenses && state.activeSenses.length >= 2) {
+    const sense = state.activeSenses[state.senseIndex];
+    if (!sense) return;
+    state.senseRevealed.add(state.senseIndex);
+    el['back-sense-reveal-btn']?.classList.add('hidden');
+    if (el['back-meaning']) {
+      el['back-meaning'].textContent = sense.zh;
+      el['back-meaning'].classList.remove('hidden');
+      el['back-meaning'].focus?.({ preventScroll: true });
+    }
+  } else {
+    state.senseRevealed.add(0);
+    el['back-sense-reveal-btn']?.classList.add('hidden');
+    if (el['back-meaning']) {
+      el['back-meaning'].textContent = (word.meaning && word.meaning.trim())
+        ? word.meaning
+        : '（尚未填寫解釋）';
+      el['back-meaning'].classList.remove('hidden');
+      el['back-meaning'].focus?.({ preventScroll: true });
+    }
+  }
+
+  if (!wasAnyRevealed) {
+    renderCardPictures(word, { force: true, useSnapshot: state.pendingPicturesRefresh });
+    renderCardExtraSections(word);
+  }
+
+  if (backScroll) {
+    backScroll.scrollTop = prevScrollTop;
   }
 }
 
@@ -2842,33 +2976,31 @@ function refreshCurrentCardSenses() {
 
   const activeView = getActiveViewId();
   const modalOpen = Boolean(el['settings-modal'] && !el['settings-modal'].classList.contains('hidden'));
-  const isUserBusy = state.lookupOpen || activeView !== 'review-view' || modalOpen;
+  // T-015 #8 & AC-06：正在看背面時延後至重新翻面或換卡再套用，避免按鈕移動或重蓋／打開內容
+  const isUserBusy = state.isFlipped || state.lookupOpen || activeView !== 'review-view' || modalOpen;
   if (isUserBusy) {
     state.pendingSensesRefresh = true;
     return;
   }
 
-  // 保留已翻面的狀態，並從第 1 個意思重新顯示
   stopAllAudio();
   state.pendingSensesRefresh = false;
-  renderCardSenseOrGeneralBack(currentWord);
-  if (state.isFlipped) {
-    const backScroll = el['card-back']?.querySelector?.('.back-scroll');
-    if (backScroll) backScroll.scrollTop = 0;
-    if (el['card-back']) el['card-back'].scrollTop = 0;
-  }
+  const snap = snapshotSenseSessionState(currentWord);
+  renderCardSenseOrGeneralBack(currentWord, { preserveSenseState: snap });
+  renderCardPictures(currentWord, { force: true });
+  renderCardExtraSections(currentWord);
 }
 
 function renderCardContent(word, { grow = false, preserveSenseState = null } = {}) {
   if (!word) return false;
   state.renderedCardId = word.id;
+  state.backDisplayedWord = JSON.parse(JSON.stringify(word));
+  state.pendingBackCardRefresh = false;
   closeWordLookupPanel({ stopAudio: true });
   resetExampleTranslationUI();
 
-  // 植物、記憶小圖、已回報標示與單字字級
+  // 植物、已回報標示與單字字級
   renderCardPlant(word, { grow });
-  state.pendingPicturesRefresh = false;
-  renderCardPictures(word, { force: true });
   state.pendingReportedBadgeRefresh = false;
   renderCardReportedBadge(word, { force: true });
   if (el.flashcard && typeof el.flashcard.style?.setProperty === 'function') {
@@ -2881,32 +3013,15 @@ function renderCardContent(word, { grow = false, preserveSenseState = null } = {
   el['front-word'].textContent = word.word || '';
   renderPosChips(el['front-pos'], word.pos);
 
-  // 背面（一次看一個意思 或 一般顯示）
+  // 背面（一次看一個意思 或 一般顯示）——先決定 senseRevealed，再繪製記憶小圖與附屬區塊
   el['back-word'].textContent = word.word || '';
   el['back-level'].textContent = `Lv. ${word.level}`;
 
   const sensePreserved = renderCardSenseOrGeneralBack(word, { preserveSenseState });
 
-  if (word.similar && word.similar.trim()) {
-    el['back-similar'].textContent = word.similar;
-    el['back-similar-section'].classList.remove('hidden');
-  } else {
-    el['back-similar-section'].classList.add('hidden');
-  }
-
-  if (word.note && word.note.trim()) {
-    el['back-note'].innerHTML = renderMarkdown(word.note);
-    el['back-note-section'].classList.remove('hidden');
-  } else {
-    el['back-note-section'].classList.add('hidden');
-  }
-
-  if (word.detail && word.detail.trim()) {
-    el['back-detail'].innerHTML = renderMarkdown(word.detail);
-    el['back-detail-section'].classList.remove('hidden');
-  } else {
-    el['back-detail-section'].classList.add('hidden');
-  }
+  state.pendingPicturesRefresh = false;
+  renderCardPictures(word, { force: true });
+  renderCardExtraSections(word);
 
   updateDecisionHints(word);
 
@@ -2943,7 +3058,10 @@ function renderCurrentCard(withEnterAnimation = false) {
 
   if (state.dueQueue.length === 0) {
     state.renderedCardId = null;
+    state.backDisplayedWord = null;
+    state.pendingBackCardRefresh = false;
     state.renderedBackPicsKey = '';
+    state.renderedCardPicsList = [];
     state.pendingPicturesRefresh = false;
     state.renderedReportedBadgeKey = '';
     state.pendingReportedBadgeRefresh = false;
@@ -2974,9 +3092,23 @@ function flipCard() {
   if (state.dueQueue.length === 0 || state.isAnimating) return;
   closeWordLookupPanel({ stopAudio: true });
   stopAllAudio();
-  if (state.pendingSensesRefresh) {
+  if (state.pendingBackCardRefresh && state.dueQueue[0]) {
+    // PR #28 F1：翻回正面時一次將整張卡（正面＋背面）換成同步後的最新同版本，依第 8 點保留點開狀態
+    const currentWord = state.dueQueue[0];
+    const snap = snapshotSenseSessionState(state.backDisplayedWord || currentWord);
+    state.pendingBackCardRefresh = false;
     state.pendingSensesRefresh = false;
-    renderCardSenseOrGeneralBack(state.dueQueue[0]);
+    state.pendingPicturesRefresh = false;
+    state.pendingReportedBadgeRefresh = false;
+    renderCardContent(currentWord, { preserveSenseState: snap });
+    state.pendingBackScrollReset = true;
+  } else if (state.pendingSensesRefresh && state.dueQueue[0]) {
+    state.pendingSensesRefresh = false;
+    const currentWord = state.dueQueue[0];
+    const snap = snapshotSenseSessionState(state.backDisplayedWord || currentWord);
+    renderCardSenseOrGeneralBack(currentWord, { preserveSenseState: snap });
+    renderCardPictures(currentWord, { force: true });
+    renderCardExtraSections(currentWord);
     state.pendingBackScrollReset = true;
   }
   state.isFlipped = !state.isFlipped;
@@ -3261,11 +3393,39 @@ function refreshDueQueueAfterSync() {
 
   const becameEmpty = prevQueueLen > 0 && state.dueQueue.length === 0;
   const becameNonEmpty = prevQueueLen === 0 && state.dueQueue.length > 0;
+  const sameCardUpdated = Boolean(
+    activeView === 'review-view'
+    && !becameEmpty
+    && !becameNonEmpty
+    && prevCurrent
+    && nextCurrent
+    && prevCurrent.id === nextCurrent.id
+    && JSON.stringify(prevCurrent) !== JSON.stringify(nextCurrent),
+  );
   const currentChanged = !prevCurrent || !nextCurrent
     || prevCurrent.id !== nextCurrent.id
     || JSON.stringify(prevCurrent) !== JSON.stringify(nextCurrent);
 
-  if (becameEmpty || becameNonEmpty || currentChanged) {
+  if (sameCardUpdated) {
+    if (state.isFlipped) {
+      // PR #28 F1：停在背面時維持翻面時的同一版本（不當場改任何背面文字／詞性／解釋／例句／按鈕／相似詞／備註／延伸說明），
+      // 延後至翻回正面或換卡時一次換成最新版；複習／編輯／同步仍讀取 state.dueQueue[0] 最新資料
+      state.pendingBackCardRefresh = true;
+      renderCardPlant(nextCurrent);
+      el['front-level'].textContent = `Lv. ${nextCurrent.level}`;
+      el['front-due'].textContent = nextCurrent.due ? `到期 ${nextCurrent.due}` : '';
+      el['front-word'].textContent = nextCurrent.word || '';
+      renderPosChips(el['front-pos'], nextCurrent.pos);
+      updateDecisionHints(nextCurrent);
+      refreshCurrentCardPictures();
+      refreshCurrentCardReportedBadge();
+    } else {
+      const snap = snapshotSenseSessionState(state.backDisplayedWord || prevCurrent);
+      renderCardContent(nextCurrent, { preserveSenseState: snap });
+    }
+    renderTopbar();
+    updateUndoUI();
+  } else if (becameEmpty || becameNonEmpty || currentChanged) {
     renderCurrentCard(false);
   } else {
     if (state.lookupOpen) {
@@ -4918,20 +5078,26 @@ function clearQuickAddSessionState() {
 }
 
 function snapshotSenseSessionState(word = state.dueQueue[0]) {
-  if (!state.activeSenses || state.activeSenses.length < 2 || !word) return null;
-  saveCurrentSenseLineStates();
+  if (!word) return null;
+  const isMulti = Boolean(state.activeSenses && state.activeSenses.length >= 2);
+  if (isMulti) {
+    saveCurrentSenseLineStates();
+  }
   const clonedLines = new Map();
-  for (const [k, v] of state.senseLineStates.entries()) {
-    clonedLines.set(k, v.map((item) => ({
-      ...item,
-      translationResult: item.translationResult ? { ...item.translationResult } : null,
-    })));
+  if (isMulti) {
+    for (const [k, v] of state.senseLineStates.entries()) {
+      clonedLines.set(k, v.map((item) => ({
+        ...item,
+        translationResult: item.translationResult ? { ...item.translationResult } : null,
+      })));
+    }
   }
   return {
     cardId: word.id,
     contentKey: computeWordContentKey(word),
     sensesSignature: state.activeSensesSignature,
-    senseIndex: state.senseIndex,
+    senseCount: isMulti ? state.activeSenses.length : 1,
+    senseIndex: isMulti ? state.senseIndex : 0,
     senseRevealed: new Set(state.senseRevealed),
     senseLineStates: clonedLines,
   };
@@ -5354,12 +5520,13 @@ function restoreReviewView({
     && effectiveExampleStates === null
     && todaySnap
     && todaySnap.cardId === currentWord.id
-    && todaySnap.contentKey === computeWordContentKey(currentWord)
   ) {
     effectiveSenseState = todaySnap.senseState;
-    effectiveExampleStates = todaySnap.exampleStates;
-    if (effectiveScrollTop === null) {
-      effectiveScrollTop = todaySnap.scrollTop;
+    if (todaySnap.contentKey === computeWordContentKey(currentWord)) {
+      effectiveExampleStates = todaySnap.exampleStates;
+      if (effectiveScrollTop === null) {
+        effectiveScrollTop = todaySnap.scrollTop;
+      }
     }
   }
 
@@ -5380,7 +5547,13 @@ function restoreReviewView({
 
   const sensesChangedWhileAway = Boolean(!cardChanged && effectiveSenseState && !sensePreserved);
 
-  if (!cardChanged && state.isFlipped && effectiveExampleStates && !state.activeSenses && !effectiveSenseState) {
+  if (
+    !cardChanged
+    && state.isFlipped
+    && effectiveExampleStates
+    && !state.activeSenses
+    && (!effectiveSenseState || effectiveSenseState.senseCount === 1)
+  ) {
     applyRestoredExampleStates(effectiveExampleStates);
   }
 
@@ -5781,7 +5954,12 @@ function bindSwipeGestures() {
 
   el.flashcard.addEventListener('touchstart', (e) => {
     if (e.touches.length !== 1 || state.isAnimating) return;
-    if (Date.now() < state.reviewInputGuardUntil || Date.now() < state.reportReturnTouchGuardUntil) return;
+    const now = Date.now();
+    if (
+      now < state.reviewInputGuardUntil
+      || now < state.reportReturnTouchGuardUntil
+      || now < state.revealTouchGuardUntil
+    ) return;
     const blockingTarget = e.target && typeof e.target.closest === 'function'
       ? e.target.closest('button, .md-table-wrap, table')
       : null;
@@ -6165,7 +6343,7 @@ function updateReportCommentCount() {
 
 function openReportView() {
   if (state.dueQueue.length === 0 || !state.isFlipped) return;
-  const currentCard = state.dueQueue[0];
+  const currentCard = getBackDisplayedWord();
   if (!currentCard) return;
 
   const backScroll = el['card-back']?.querySelector?.('.back-scroll');
@@ -6181,12 +6359,14 @@ function openReportView() {
   closeWordLookupPanel({ stopAudio: true });
 
   const mode = getCurrentMode();
-  const hasUnseenSenses = Boolean(
-    state.activeSenses
-    && state.activeSenses.length >= 2
-    && state.senseRevealed.size < state.activeSenses.length,
-  );
-  const pictures = picturesManager.getWordPicturesSync(currentCard, mode);
+  const totalSenses = state.activeSenses && state.activeSenses.length >= 2
+    ? state.activeSenses.length
+    : 1;
+  const hasNoRevealedSenses = state.senseRevealed.size === 0;
+  const hasUnseenSenses = state.senseRevealed.size < totalSenses;
+  const pictures = state.pendingPicturesRefresh
+    ? [...state.renderedCardPicsList]
+    : picturesManager.getWordPicturesSync(currentCard, mode);
 
   clearReportSessionState();
   state.reportWord = JSON.parse(JSON.stringify(currentCard));
@@ -6195,6 +6375,7 @@ function openReportView() {
   state.reportSections = buildReportSections(state.reportWord, {
     pictures,
     hasUnseenSenses,
+    hasNoRevealedSenses,
     getExampleNote: (rawLine) => notesManager.getNoteSync(rawLine, mode),
     getCachedTranslation: (rawLine) => getCachedExampleTranslation(rawLine),
   });
@@ -6444,9 +6625,24 @@ function bindEvents() {
     el['report-submit-btn'].addEventListener('click', () => handleReportSubmit());
   }
 
-  // PR #26 F5：從回報頁回到卡片後 700ms 內，忽略 review-view 內的滑鼠／觸控點擊（翻面、判定、查字、回報、編輯），鍵盤不受影響
+  // PR #26 F5 & T-015 #15：從回報頁回到卡片後 700ms 內，或點開解釋後 350ms 內，忽略 review-view 內的滑鼠／觸控點擊，鍵盤不受影響
   if (el['review-view']) {
     el['review-view'].addEventListener('click', (e) => {
+      if (e.detail === 0) return;
+      const now = Date.now();
+      if (now < state.reportReturnTouchGuardUntil || now < state.revealTouchGuardUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === 'function') {
+          e.stopImmediatePropagation();
+        }
+      }
+    }, true);
+  }
+
+  // T-015 #19（PR #26 issuecomment-8019877876）：從回報頁返回後的 700ms 保護也涵蓋「今日完成」畫面的按鈕，鍵盤不受影響
+  if (el['done-view']) {
+    el['done-view'].addEventListener('click', (e) => {
       if (e.detail === 0) return;
       if (Date.now() < state.reportReturnTouchGuardUntil) {
         e.preventDefault();
@@ -6625,11 +6821,17 @@ function bindEvents() {
   el['settings-sync-now-btn'].addEventListener('click', async () => {
     const ok = await syncNow({ silent: false });
     if (ok && state.meta.mode === 'github') {
-      // 在新增／編輯表單、搜尋頁或回報頁中，syncNow 內的 refreshDueQueueAfterSync 已更新 dueQueue 且不跳頁
+      // PR #28 F2：syncNow 內的 refreshDueQueueAfterSync 已更新 review-view／done-view／search-view／word-form-view／report-view，
+      // 不可在 review-view 無條件重畫而翻回正面或重蓋；清單換成別張卡時 refreshDueQueueAfterSync 會自動從正面開始
       const activeView = getActiveViewId();
       if (activeView === 'report-view') {
         state.needsQueueRebuildOnToday = true;
-      } else if (activeView !== 'word-form-view' && activeView !== 'search-view') {
+      } else if (
+        activeView !== 'review-view'
+        && activeView !== 'done-view'
+        && activeView !== 'word-form-view'
+        && activeView !== 'search-view'
+      ) {
         rebuildQueueFromWords();
       }
     }
@@ -6728,7 +6930,10 @@ function bindEvents() {
       e.stopPropagation();
       state.lastSenseNextClickAt = 0;
       if (e.detail !== 0) {
-        state.suppressCardFlipUntil = Date.now() + SENSE_DOUBLE_CLICK_GUARD_MS;
+        const guardUntil = Date.now() + SENSE_DOUBLE_CLICK_GUARD_MS;
+        state.suppressCardFlipUntil = Math.max(state.suppressCardFlipUntil, guardUntil);
+        state.suppressBackClicksUntil = Math.max(state.suppressBackClicksUntil, guardUntil);
+        state.revealTouchGuardUntil = Math.max(state.revealTouchGuardUntil, guardUntil);
       }
       handleRevealSenseMeaning();
     });

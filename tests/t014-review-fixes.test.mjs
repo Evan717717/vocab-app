@@ -420,6 +420,7 @@ test('PR #26 F1: 設定立即同步、跨日回前景與儲存權杖並同步時
 
   try {
     app.byId.get('flashcard').click();
+    app.byId.get('back-sense-reveal-btn').click({ detail: 0 });
     app.byId.get('back-report-btn').click();
     assert.equal(app.byId.get('report-view').classList.contains('hidden'), false);
 

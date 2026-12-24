@@ -330,7 +330,7 @@ async function mountApp({
     ['front-pos', 'div'], ['front-speak-btn', 'button'],
     ['back-word', 'h2'], ['back-pos', 'div'], ['back-level', 'span'],
     ['back-edit-btn', 'button'], ['back-speak-word-btn', 'button'],
-    ['back-meaning', 'p'], ['back-example-section', 'div'], ['back-example', 'div'],
+    ['back-sense-reveal-btn', 'button'], ['back-meaning', 'p'], ['back-example-section', 'div'], ['back-example', 'div'],
     ['back-example-translation', 'div'], ['back-translate-example-btn', 'button'],
     ['back-speak-example-btn', 'button'],
     ['back-similar-section', 'div'], ['back-similar', 'p'],
@@ -583,6 +583,7 @@ test('PR #10 Review #2: 範例模式編輯途中返回失敗（離線無快取�
     await app.submitWordForm();
     assert.equal(app.getActiveView(), 'review-view');
     assert.equal(app.el('word-form-error').classList.contains('hidden'), true);
+    await app.el('back-sense-reveal-btn').click();
     assert.equal(app.el('back-meaning').textContent, '修改後的補助解釋');
   } finally {
     app.cleanup();
