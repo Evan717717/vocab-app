@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vocab-app-shell-v14';
+const CACHE_NAME = 'vocab-app-shell-v15';
 const PICS_CACHE_NAME = 'vocab-app-pics-v1';
 const PICS_PATH_RE = /\/img\/pics\/[a-z0-9-]+\.svg$/;
 const SHELL_ASSETS = [
