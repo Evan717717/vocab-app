@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vocab-app-shell-v13';
+const CACHE_NAME = 'vocab-app-shell-v16';
 const PICS_CACHE_NAME = 'vocab-app-pics-v1';
 const PICS_PATH_RE = /\/img\/pics\/[a-z0-9-]+\.svg$/;
 const SHELL_ASSETS = [
@@ -24,6 +24,8 @@ const SHELL_ASSETS = [
   './js/speech.js',
   './js/audio.js',
   './js/sound.js',
+  './js/quiz.js',
+  './js/quiz-view.js',
   './samples/words.sample.json',
   './icons/icon-sprout.svg',
   './icons/apple-touch-icon-sprout-180.png',
