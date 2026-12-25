@@ -43,7 +43,7 @@ import {
 import { fetchWordsFromGitHub, syncPendingToGitHub } from './github.js';
 import { renderMarkdown } from './markdown.js';
 import { createAudioManager, isAnyPronunciationSupported } from './audio.js';
-import { playCompleteSound, playForgotSound, playRememberSound } from './sound.js';
+import { playCompleteSound, playForgotSound, playRememberSound, prepareSounds } from './sound.js';
 import {
   POS_OPTIONS,
   applyWordEdit,
@@ -203,6 +203,10 @@ const state = {
   renderedCardId: null,
   isFlipped: false,
   isAnimating: false,
+  // T-016：本次開啟 App 期間連續「記得」的張數；換日或切換模式時歸零並換一個 epoch
+  rememberStreak: 0,
+  streakContext: '',
+  streakEpoch: 0,
   reviewInputGuardUntil: 0,
   addSaveGuardUntil: 0,
   searchInputGuardUntil: 0,
@@ -839,7 +843,17 @@ function updateStreakForToday(todayStr = getEffectiveTodayStr()) {
   saveMeta(state.meta);
 }
 
+/** T-016：模式（範例／正式）或日期變了就把連續記得歸零；之前的復原紀錄不再帶回舊次數。 */
+function syncRememberStreakContext() {
+  const context = `${getCurrentMode()}|${getEffectiveTodayStr()}`;
+  if (context === state.streakContext) return;
+  state.streakContext = context;
+  state.streakEpoch += 1;
+  state.rememberStreak = 0;
+}
+
 function renderTopbar() {
+  syncRememberStreakContext();
   const isSetupVisible = Boolean(el['setup-view'] && !el['setup-view'].classList.contains('hidden'));
   const remaining = state.dueQueue.length;
   if (isSetupVisible) {
@@ -3162,6 +3176,9 @@ function handleDecision(outcome) {
     }
   }
 
+  syncRememberStreakContext();
+  const streakBefore = state.rememberStreak;
+
   const currentWord = state.dueQueue[0];
   const hadPendingBefore = Object.prototype.hasOwnProperty.call(state.pending, currentWord.id);
   const previousPendingEntry = hadPendingBefore ? { ...state.pending[currentWord.id] } : null;
@@ -3187,6 +3204,8 @@ function handleDecision(outcome) {
     reviewedWord: { ...updatedWord },
     hadPendingBefore,
     previousPendingEntry,
+    streakBefore,
+    streakEpoch: state.streakEpoch,
   });
   if (stack.length > 30) {
     stack.shift();
@@ -3197,16 +3216,16 @@ function handleDecision(outcome) {
   updateStreakForToday(todayStr);
   updateSyncIndicator();
 
-  if (outcome === 'remember') {
-    playRememberSound(state.settings.sound);
-  } else {
-    playForgotSound(state.settings.sound);
-  }
-
+  // 播放必須留在點擊／觸控事件中同步呼叫；最後一張只播完成音效
   const finishedSession = state.dueQueue.length === 0;
   if (finishedSession) {
     playCompleteSound(state.settings.sound);
+  } else if (outcome === 'remember') {
+    playRememberSound(state.settings.sound, streakBefore);
+  } else {
+    playForgotSound(state.settings.sound);
   }
+  state.rememberStreak = outcome === 'remember' && !finishedSession ? streakBefore + 1 : 0;
 
   const advance = () => {
     state.isAnimating = false;
@@ -3303,6 +3322,9 @@ function handleUndo() {
 
   saveCachedWords(state.words, mode);
   savePendingChanges(state.pending, mode);
+
+  syncRememberStreakContext();
+  state.rememberStreak = entry.streakEpoch === state.streakEpoch ? entry.streakBefore : 0;
 
   // 放回清單前先移除同 id 卡片，避免重複出現
   state.dueQueue = state.dueQueue.filter((w) => w.id !== restoredWord.id);
@@ -7130,6 +7152,7 @@ async function init() {
   applyAnimationPreference();
   bindEvents();
   registerServiceWorker();
+  prepareSounds();
 
   const token = getToken();
   if (state.meta.mode === 'demo' && !token) {
