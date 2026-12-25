@@ -3644,3 +3644,98 @@ textarea:focus-visible {
 
 
 
+
+/* ---------- 今日小考（T-018） ---------- */
+.quiz-view { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; }
+.quiz-view > * { flex: none; }
+.quiz-header { display: flex; align-items: center; gap: 8px; }
+.quiz-title { margin: 0; font-size: 1.125rem; flex: 1; }
+.quiz-combo { font-weight: 800; font-size: 0.875rem; color: var(--go); }
+.quiz-combo:not(:empty) { animation: quiz-pop 0.3s; }
+.quiz-leave { width: auto; }
+.quiz-garden {
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 2px;
+  height: 76px;
+  border-radius: 14px;
+  background: var(--sky);
+  padding: 4px 4px 2px;
+}
+.quiz-pot { flex: 0 1 44px; height: 100%; transform-origin: bottom center; }
+.quiz-pot svg { display: block; width: 100%; height: 100%; }
+.quiz-pot-new { animation: quiz-grow 0.3s cubic-bezier(0.2, 1.8, 0.4, 1); }
+.quiz-dots { display: flex; gap: 4px; min-height: 8px; }
+.quiz-dots i { flex: 1; height: 8px; border-radius: 9px; background: var(--soft); }
+.quiz-dots i.ok { background: var(--go); }
+.quiz-dots i.bad { background: var(--no); }
+.quiz-dots i.now { outline: 2px solid var(--go); }
+.quiz-body { display: flex; flex-direction: column; gap: 10px; }
+.quiz-body > * { margin: 0; overflow-wrap: anywhere; }
+.quiz-retry { font-size: 0.875rem; font-weight: 700; color: var(--no); }
+.quiz-sentence { font-size: 1.25rem; line-height: 1.65; }
+.quiz-target { text-decoration: underline 3px var(--go); text-underline-offset: 5px; font-weight: 700; }
+.quiz-blank { border-bottom: 3px solid var(--go); letter-spacing: 3px; font-weight: 700; white-space: pre-wrap; }
+.quiz-word { font-size: 2rem; font-weight: 800; }
+.quiz-zh { font-size: 1.25rem; font-weight: 700; }
+.quiz-prompt { color: var(--sub); }
+.quiz-option,
+.quiz-tile {
+  font: inherit;
+  color: var(--ink);
+  background: var(--soft);
+  border: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.quiz-option { width: 100%; min-height: 48px; border-radius: 14px; text-align: left; padding: 10px 16px; font-size: 1rem; }
+.quiz-option.right { background: var(--go); color: var(--go-ink); animation: quiz-pop 0.3s; }
+.quiz-option.bad { background: var(--no); color: var(--no-ink); }
+.quiz-slots,
+.quiz-tiles { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.quiz-slots span {
+  width: 22px;
+  height: 36px;
+  border-bottom: 3px solid var(--go);
+  font-size: 1.5rem;
+  font-weight: 800;
+  text-align: center;
+  line-height: 32px;
+}
+.quiz-tile { width: 44px; height: 48px; border-radius: 12px; font-size: 1.375rem; font-weight: 800; box-shadow: 0 3px 0 var(--line); }
+.quiz-tile:disabled { opacity: 0.2; box-shadow: none; }
+.quiz-tile:active:not(:disabled),
+.quiz-option:active:not(:disabled) { transform: scale(0.95); }
+.quiz-view button:focus-visible,
+.quiz-view input:focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
+.quiz-view .quiz-input { flex: none; width: 100%; font-size: 1.25rem; }
+.quiz-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.quiz-result {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  border-radius: 18px;
+  background: var(--soft);
+  padding: 12px 14px;
+  animation: quiz-rise 0.25s;
+}
+.quiz-result strong { font-size: 1.5rem; color: var(--go); }
+.quiz-result.bad strong { color: var(--no); }
+.quiz-result b { font-size: 1.875rem; }
+.quiz-again-note { font-size: 0.875rem; color: var(--sub); }
+.quiz-shake { animation: quiz-shake 0.3s; }
+.quiz-stars { font-size: 3.25rem; text-align: center; letter-spacing: 8px; }
+.quiz-stars span { display: inline-block; color: var(--line); }
+.quiz-stars span.on { color: #ffb400; animation: quiz-star 0.3s cubic-bezier(0.2, 2, 0.4, 1) both; }
+.quiz-stars span:nth-child(2) { animation-delay: 0.2s; }
+.quiz-stars span:nth-child(3) { animation-delay: 0.4s; }
+.quiz-headline { font-size: 1.75rem; font-weight: 800; text-align: center; }
+.quiz-score { text-align: center; color: var(--sub); }
+.quiz-confetti { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 40; }
+@keyframes quiz-pop { 50% { transform: scale(1.12); } }
+@keyframes quiz-grow { from { transform: scale(0.3); } }
+@keyframes quiz-rise { from { opacity: 0; transform: translateY(12px); } }
+@keyframes quiz-shake { 20%, 60% { transform: translateX(-7px); } 40%, 80% { transform: translateX(7px); } }
+@keyframes quiz-star { from { transform: scale(0) rotate(-90deg); } }

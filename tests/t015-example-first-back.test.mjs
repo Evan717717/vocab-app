@@ -1372,7 +1372,7 @@ test('T-015 #18, #20, #21: 範例模式先蓋住點開才顯示、sw.js 版本�
   }
 
   const swText = fs.readFileSync(path.join(repoRoot, 'sw.js'), 'utf8');
-  assert.ok(Number(swText.match(/const CACHE_NAME = 'vocab-app-shell-v(\d+)';/)[1]) >= 14);
+  assert.match(swText, /const CACHE_NAME = 'vocab-app-shell-v16';/);
   assert.match(swText, /const PICS_CACHE_NAME = 'vocab-app-pics-v1';/);
 
   const specText = fs.readFileSync(path.join(repoRoot, 'docs/SPEC.md'), 'utf8');

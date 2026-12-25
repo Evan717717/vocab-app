@@ -594,7 +594,7 @@ test('T-016 AC-01: 各音效的頻率、時間、音量與升高階梯', async (
   globalThis.window = { OfflineAudioContext: FakeOfflineContext };
   const sound = await import('../js/sound.js?synth');
   await sound.prepareSounds();
-  assert.equal(rendered.length, 10);
+  assert.equal(rendered.length, 11); // T-018 加了第 11 段：拼字點擊聲
   assert.ok(rendered.every((c) => c.compressors === 1 && c.sampleRate === 44100));
 
   const summary = (ctx) => ctx.tones.map((o) => ({

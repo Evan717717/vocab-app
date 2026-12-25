@@ -61,6 +61,11 @@ function drawComplete(ctx, out) {
   });
 }
 
+/** 拼字點字母的輕點擊聲 */
+function drawTap(ctx, out) {
+  tone(ctx, out, 765, 0, 0.06, 0.07);
+}
+
 // ---------- 算成 WAV ----------
 
 function encodeWav(samples) {
@@ -102,7 +107,7 @@ async function renderClip(OfflineContext, draw) {
   return URL.createObjectURL(encodeWav(data.subarray(0, end)));
 }
 
-const clips = { remember: [], forgot: null, complete: null };
+const clips = { remember: [], forgot: null, complete: null, tap: null };
 let preparing = null;
 let player = null;
 
@@ -127,6 +132,7 @@ export function prepareSounds() {
       await render(drawRemember(REMEMBER_STEPS[i]), (url) => { clips.remember[i] = url; });
     }
     await render(drawComplete, (url) => { clips.complete = url; });
+    await render(drawTap, (url) => { clips.tap = url; });
   })();
   return preparing;
 }
@@ -161,4 +167,9 @@ export function playForgotSound(enabled) {
 export function playCompleteSound(enabled) {
   if (!enabled) return;
   play(clips.complete);
+}
+
+export function playTapSound(enabled) {
+  if (!enabled) return;
+  play(clips.tap);
 }
