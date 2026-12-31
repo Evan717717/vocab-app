@@ -324,6 +324,8 @@ function createWord(id, word, example = '', due = '2026-01-01') {
   };
 }
 
+const realPlays = (env) => env.playCalls.filter((p) => !p.src.startsWith('data:'));
+
 function createMockAudioEnv({ rejectPlay = false } = {}) {
   const instances = [];
   const playCalls = [];
@@ -939,7 +941,8 @@ test('AC-02: 有錄音時播錄音不呼叫內建語音；Blob 類型為 audio/m
 // AC-03: 404、401、429、離線、下載太慢、播放被拒 → 改用內建語音，只有一個聲音，不顯示錯誤
 // ============================================================================
 
-test('AC-03: 404、401、429、離線、下載太慢、播放被拒皆立即退回內建語音、不重疊、不顯示錯誤', async () => {
+// T-019（Evan 2026-12-31）：有錄音但還沒抓到時改為等錄音，不再立即用手機語音。
+test('AC-03: 404、401、429、離線、下載太慢、播放被拒只有沒有錄音才用內建語音；其他情況說明原因且不重疊', async () => {
   const wHash = computeAudioHash('subsidy');
 
   // 1) 404
@@ -949,10 +952,10 @@ test('AC-03: 404、401、429、離線、下載太慢、播放被拒皆立即退�
     try {
       await app.el('front-speak-btn').click();
       await app.flush(4);
-      assert.equal(app.audioEnv.playCalls.length, 0);
+      assert.equal(realPlays(app.audioEnv).length, 0);
       assert.equal(app.audioEnv.speechCalls.length, 1);
       assert.equal(app.audioEnv.speechCalls[0].text, 'subsidy');
-      assert.equal(app.el('toast').classList.contains('hidden'), true);
+      assert.match(app.el('toast').textContent, /沒有錄音/);
     } finally {
       app.cleanup();
     }
@@ -967,9 +970,9 @@ test('AC-03: 404、401、429、離線、下載太慢、播放被拒皆立即退�
     try {
       await app.el('front-speak-btn').click();
       await app.flush(4);
-      assert.equal(app.audioEnv.playCalls.length, 0);
-      assert.equal(app.audioEnv.speechCalls.length, 1);
-      assert.equal(app.el('toast').classList.contains('hidden'), true);
+      assert.equal(realPlays(app.audioEnv).length, 0);
+      assert.equal(app.audioEnv.speechCalls.length, 0);
+      assert.match(app.el('toast').textContent, /權杖/);
     } finally {
       app.cleanup();
     }
@@ -984,9 +987,9 @@ test('AC-03: 404、401、429、離線、下載太慢、播放被拒皆立即退�
     try {
       await app.el('front-speak-btn').click();
       await app.flush(4);
-      assert.equal(app.audioEnv.playCalls.length, 0);
-      assert.equal(app.audioEnv.speechCalls.length, 1);
-      assert.equal(app.el('toast').classList.contains('hidden'), true);
+      assert.equal(realPlays(app.audioEnv).length, 0);
+      assert.equal(app.audioEnv.speechCalls.length, 0);
+      assert.match(app.el('toast').textContent, /限制/);
     } finally {
       app.cleanup();
     }
@@ -1005,15 +1008,15 @@ test('AC-03: 404、401、429、離線、下載太慢、播放被拒皆立即退�
     try {
       await app.el('front-speak-btn').click();
       await app.flush(4);
-      assert.equal(app.audioEnv.playCalls.length, 0);
-      assert.equal(app.audioEnv.speechCalls.length, 1);
-      assert.equal(app.el('toast').classList.contains('hidden'), true);
+      assert.equal(realPlays(app.audioEnv).length, 0);
+      assert.equal(app.audioEnv.speechCalls.length, 0);
+      assert.match(app.el('toast').textContent, /沒有網路/);
     } finally {
       app.cleanup();
     }
   }
 
-  // 5) 下載太慢（點擊時仍在下載中）→ 立刻退回內建語音；下載完成後不可再疊播
+  // 5) 下載太慢 → 顯示載入中、不用內建語音；下載完成後播一次錄音
   {
     const slowGate = createGate();
     const network = createMockNetwork({
@@ -1023,15 +1026,15 @@ test('AC-03: 404、401、429、離線、下載太慢、播放被拒皆立即退�
     try {
       await app.el('front-speak-btn').click();
       await app.flush(4);
-      assert.equal(app.audioEnv.playCalls.length, 0);
-      assert.equal(app.audioEnv.speechCalls.length, 1);
-      assert.equal(app.el('toast').classList.contains('hidden'), true);
+      assert.equal(realPlays(app.audioEnv).length, 0);
+      assert.equal(app.audioEnv.speechCalls.length, 0);
+      assert.equal(app.el('front-speak-btn').classList.contains('loading'), true);
 
-      // 慢速下載後來完成，不應打斷或重疊播放
       slowGate.resolve();
       await app.flush(6);
-      assert.equal(app.audioEnv.playCalls.length, 0);
-      assert.equal(app.audioEnv.speechCalls.length, 1);
+      assert.equal(realPlays(app.audioEnv).length, 1);
+      assert.equal(app.audioEnv.speechCalls.length, 0);
+      assert.equal(app.el('front-speak-btn').classList.contains('loading'), false);
     } finally {
       app.cleanup();
     }
@@ -1047,7 +1050,7 @@ test('AC-03: 404、401、429、離線、下載太慢、播放被拒皆立即退�
     try {
       await app.el('front-speak-btn').click();
       await app.flush(4);
-      assert.equal(audioEnv.playCalls.length, 1);
+      assert.equal(realPlays(audioEnv).length, 1);
       assert.equal(audioEnv.instances[0].paused, true, '被拒後 Audio 必須維持停止');
       assert.equal(audioEnv.speechCalls.length, 1, '應立刻退回內建語音');
       assert.equal(app.el('toast').classList.contains('hidden'), true);

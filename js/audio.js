@@ -4,7 +4,7 @@
  * - 使用 IndexedDB（逾時或受阻時這次開啟期間自動改用記憶體保存）本機保存，上限 50 MB（LRU 淘汰），錄音絕不寫入 localStorage
  * - 清除權杖若遇 IndexedDB 無法清除，只在 localStorage 記「待清除」布林標記，下次啟動讀取任何錄音前先補清
  * - 本機預熱與網路下載完全分開：本機預熱不受暫停、離線、權杖失效或 2 個並發下載名額限制
- * - 整個 App 共用單一 Audio 播放器；點擊當下只看記憶體，有就同步播錄音，沒有就於同一個點擊事件內同步退回 Web Speech API
+ * - 整個 App 共用單一 Audio 播放器；記憶體有錄音就同步播，沒有就顯示載入中並等錄音（T-019），確定沒有錄音才用手機語音
  */
 
 import { DATA_OWNER, DATA_REPO } from './github.js';
@@ -21,6 +21,21 @@ export const DEFAULT_AUDIO_FETCH_TIMEOUT_MS = 15000;
 export const DEFAULT_IDB_TIMEOUT_MS = 2000;
 export const DEFAULT_PLAY_START_TIMEOUT_MS = 3000;
 export const DEFAULT_ERROR_COOLDOWN_MS = 60 * 1000;
+export const DEFAULT_TRANSIENT_COOLDOWN_MS = 5000; // T-019：網路錯誤只短暫暫停背景下載
+export const DEFAULT_USER_FETCH_TIMEOUT_MS = 20000; // T-019：使用者按下後每次嘗試的上限
+export const DEFAULT_USER_WAIT_MS = 45000; // T-019：按下後最久等多久
+export const DEFAULT_USER_RETRY_DELAY_MS = 1500;
+export const USER_FETCH_ATTEMPTS = 3;
+export const AUDIO_NOTICES = Object.freeze({
+  offline: '目前沒有網路，這段錄音還沒下載',
+  failed: '網路不穩，錄音沒抓到，再按一次重試',
+  missing: '這段還沒有錄音，改用手機語音',
+  auth: '權杖無效，抓不到錄音，請到設定檢查',
+  busy: 'GitHub 暫時限制下載，請稍後再按',
+  again: '錄音好了，再按一次播放',
+});
+// 8 個取樣的無聲 WAV：點按當下先播它，iPhone 才允許稍後抓到錄音再播
+const SILENT_WAV = 'data:audio/wav;base64,UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgA==';
 export const AUDIO_IDB_NAME = 'vocab_app_audio_v2';
 // T-017：錄音以同檔名重做後換新庫，舊庫整個刪除
 export const LEGACY_AUDIO_IDB_NAME = 'vocab_app_audio_v1';
@@ -849,6 +864,10 @@ export function createAudioManager({
   timeoutMs = DEFAULT_AUDIO_FETCH_TIMEOUT_MS,
   playStartTimeoutMs = DEFAULT_PLAY_START_TIMEOUT_MS,
   errorCooldownMs = DEFAULT_ERROR_COOLDOWN_MS,
+  transientCooldownMs = Math.min(errorCooldownMs, DEFAULT_TRANSIENT_COOLDOWN_MS),
+  userFetchTimeoutMs = DEFAULT_USER_FETCH_TIMEOUT_MS,
+  userWaitMs = DEFAULT_USER_WAIT_MS,
+  userRetryDelayMs = DEFAULT_USER_RETRY_DELAY_MS,
   getToday = getTodayDateStr,
   nowFn = () => Date.now(),
   fetchImpl = null,
@@ -860,6 +879,8 @@ export function createAudioManager({
   const inFlight = new Map(); // hash -> { controller, promise }
   let pendingQueue = []; // [{ hash, token }]（僅放本機沒有、需網路下載的項目）
   let activeFetchCount = 0;
+  const userFetches = new Map(); // hash -> Promise（使用者正在等的下載，不受背景名額與暫停限制）
+  let resumeTimer = null;
 
   let sharedAudio = null;
   let activeObjectUrl = null;
@@ -972,6 +993,8 @@ export function createAudioManager({
   function cancelPrefetch() {
     prefetchEpoch += 1;
     pendingQueue = [];
+    clearTimeout(resumeTimer);
+    resumeTimer = null;
     for (const entry of inFlight.values()) {
       try {
         entry.controller?.abort();
@@ -997,21 +1020,35 @@ export function createAudioManager({
     return false;
   }
 
-  function canFetchFromNetwork(token) {
+  function canQueueFetch(token) {
     if (!token) return false;
     if (isBrowserOffline()) return false;
-    if (authFailedToken && authFailedToken === token) return false;
-    const now = nowFn();
-    if (rateLimitBackoffUntil && now < rateLimitBackoffUntil) return false;
-    if (transientBackoffUntil && now < transientBackoffUntil) return false;
-    return true;
+    return !(authFailedToken && authFailedToken === token);
+  }
+
+  function backoffRemainingMs() {
+    return Math.max(0, rateLimitBackoffUntil - nowFn(), transientBackoffUntil - nowFn());
+  }
+
+  function canFetchFromNetwork(token) {
+    return canQueueFetch(token) && backoffRemainingMs() === 0;
+  }
+
+  // 暫停期間佇列保留，時間到再接著抓
+  function scheduleResume() {
+    if (resumeTimer !== null || pendingQueue.length === 0) return;
+    resumeTimer = setTimeout(() => {
+      resumeTimer = null;
+      pumpFetchQueue();
+    }, backoffRemainingMs() + 10);
+    resumeTimer?.unref?.();
   }
 
   function enqueueNetworkFetch(hash, token, { front = false } = {}) {
     if (!hash || !token) return;
     if (memoryBlobs.has(hash) || inFlight.has(hash)) return;
     if (isNotFoundInMemory(hash, getToday())) return;
-    if (!canFetchFromNetwork(token)) return;
+    if (!canQueueFetch(token)) return;
     if (pendingQueue.some((item) => item.hash === hash)) return;
 
     if (front) {
@@ -1023,12 +1060,16 @@ export function createAudioManager({
   }
 
   function pumpFetchQueue() {
+    if (backoffRemainingMs() > 0) {
+      scheduleResume();
+      return;
+    }
     while (activeFetchCount < maxConcurrent && pendingQueue.length > 0) {
       const next = pendingQueue.shift();
       if (!next) break;
       const { hash, token } = next;
 
-      if (memoryBlobs.has(hash) || inFlight.has(hash)) {
+      if (memoryBlobs.has(hash) || inFlight.has(hash) || userFetches.has(hash)) {
         continue;
       }
 
@@ -1084,8 +1125,7 @@ export function createAudioManager({
           || result.reason === 'network_error'
         ) {
           // 5xx、逾時或連線失敗：暫停冷卻，收到 online 事件可解除
-          transientBackoffUntil = nowFn() + errorCooldownMs;
-          pendingQueue = [];
+          transientBackoffUntil = nowFn() + transientCooldownMs;
         }
       } catch {
         // 預先下載失敗一律靜默略過，播放時會自動退回內建語音
@@ -1207,11 +1247,83 @@ export function createAudioManager({
     enqueueNetworkFetch(hash, token, { front: true });
   }
 
+  function userFetch(hash, token, timeout) {
+    let task = userFetches.get(hash);
+    if (task) return task;
+    const cEpoch = cacheEpoch;
+    task = (async () => {
+      const result = await fetchAudioFromGitHub(hash, token, {
+        timeoutMs: timeout,
+        fetchImpl: fetchImpl || globalThis.fetch,
+      });
+      if (cEpoch !== cacheEpoch) return { ok: false, reason: 'aborted' };
+      if (result.ok) {
+        setMemoryBlob(hash, result.blob);
+        transientBackoffUntil = 0;
+        await audioStore.putAudio(hash, result.buffer, nowFn());
+      } else if (result.reason === 'not_found') {
+        const todayStr = getToday();
+        memoryNotFound.set(hash, todayStr);
+        await audioStore.markNotFound(hash, todayStr);
+      } else if (result.reason === 'auth_error') {
+        authFailedToken = token;
+      } else if (result.reason === 'rate_limit') {
+        rateLimitBackoffUntil = nowFn() + errorCooldownMs;
+      }
+      return result;
+    })().catch(() => ({ ok: false, reason: 'network_error' }))
+      .finally(() => userFetches.delete(hash));
+    userFetches.set(hash, task);
+    return task;
+  }
+
+  /**
+   * 使用者按下後等錄音：依序看本機保存、進行中的背景下載、自己下載（失敗重試）。
+   * 回傳 { blob } 或 { reason }；使用者已改按別的（isStale）就不再重試。
+   */
+  async function waitForRecording(hash, token, isStale) {
+    const startedAt = Date.now();
+    const stored = await audioStore.getAudio(hash, nowFn()).catch(() => null);
+    if (stored) {
+      setMemoryBlob(hash, stored);
+      return { blob: getMemoryBlob(hash) };
+    }
+    if (await audioStore.isNotFound(hash, getToday()).catch(() => false)) {
+      memoryNotFound.set(hash, getToday());
+      return { reason: 'missing' };
+    }
+    pendingQueue = pendingQueue.filter((item) => item.hash !== hash);
+    await inFlight.get(hash)?.promise;
+
+    for (let attempt = 1; attempt <= USER_FETCH_ATTEMPTS; attempt += 1) {
+      const ready = getMemoryBlob(hash);
+      if (ready) return { blob: ready };
+      if (isNotFoundInMemory(hash, getToday())) return { reason: 'missing' };
+      if (isStale()) return { reason: 'stale' };
+      if (isBrowserOffline()) return { reason: 'offline' };
+      if (authFailedToken === token) return { reason: 'auth' };
+      if (nowFn() < rateLimitBackoffUntil) return { reason: 'busy' };
+      const remaining = userWaitMs - (Date.now() - startedAt);
+      if (remaining <= 0) break;
+      const result = await userFetch(hash, token, Math.min(userFetchTimeoutMs, remaining));
+      if (result.ok) return { blob: result.blob };
+      if (result.reason === 'not_found') return { reason: 'missing' };
+      if (result.reason === 'auth_error') return { reason: 'auth' };
+      if (result.reason === 'rate_limit') return { reason: 'busy' };
+      if (attempt < USER_FETCH_ATTEMPTS) {
+        await new Promise((resolve) => setTimeout(resolve, userRetryDelayMs));
+      }
+    }
+    return { reason: isBrowserOffline() ? 'offline' : 'failed' };
+  }
+
   /**
    * 播放指定文字：
-   * - 點擊當下只看記憶體：有錄音就同步播放；沒有就於同一個點擊事件內同步退回 Web Speech API，
-   *   並於背景把本機錄音讀進記憶體或下載供下次使用（絕不自動播出）。
-   * - 絕不顯示錯誤訊息、絕不兩個聲音同時出現。
+   * - 記憶體有錄音就同步播放。
+   * - 應該有錄音但還沒抓到（T-019）：呼叫 onLoading 並等錄音，不改用手機語音；
+   *   抓不到時用 onNotice 說明原因。確定沒有錄音（404）才用手機語音。
+   * - expectRecording=false（單字庫沒有的字）維持立即用手機語音。
+   * - 使用者改按別的或換卡（stop）後，晚到的錄音只保存、不播出。絕不兩個聲音同時出現。
    */
   function speak(text, {
     lang = 'en-US',
@@ -1220,6 +1332,9 @@ export function createAudioManager({
     mode = 'github',
     onStart,
     onEnd,
+    onLoading,
+    onNotice,
+    expectRecording = true,
   } = {}) {
     const cleaned = normalizeAudioText(text);
     if (!cleaned) return false;
@@ -1257,6 +1372,20 @@ export function createAudioManager({
       }
       return ok;
     };
+
+    let deferred = false;
+    const notify = (key) => {
+      if (typeof onNotice === 'function') onNotice(AUDIO_NOTICES[key], key);
+    };
+    const giveUp = (key) => {
+      if (seq !== playbackSeq) return false;
+      resetSharedAudioElement();
+      finishActiveOnEnd();
+      notify(key);
+      return false;
+    };
+    // 等過錄音後播不出來就請使用者再按一次；點擊當下就有錄音卻播不出來（壞檔等）維持原本的手機語音
+    const onPlayFailed = () => (deferred ? giveUp('again') : triggerSpeechFallback());
 
     const playBlobNow = (blob, hash) => {
       if (seq !== playbackSeq) return false;
@@ -1310,7 +1439,7 @@ export function createAudioManager({
         playSettled = true;
         if (seq === playbackSeq) {
           handleCorruptAudio(hash, token);
-          triggerSpeechFallback();
+          onPlayFailed();
         }
       };
 
@@ -1322,7 +1451,7 @@ export function createAudioManager({
         if (seq !== playbackSeq || playSettled) return;
         playSettled = true;
         resetSharedAudioElement();
-        triggerSpeechFallback();
+        onPlayFailed();
       }, effectivePlayTimeout);
 
       try {
@@ -1350,7 +1479,7 @@ export function createAudioManager({
             if (errName !== 'NotAllowedError' && errName !== 'AbortError') {
               handleCorruptAudio(hash, token);
             }
-            triggerSpeechFallback();
+            onPlayFailed();
           });
         } else {
           playSettled = true;
@@ -1364,7 +1493,7 @@ export function createAudioManager({
         if (errName !== 'NotAllowedError' && errName !== 'AbortError') {
           handleCorruptAudio(hash, token);
         }
-        return triggerSpeechFallback();
+        return onPlayFailed();
       }
     };
 
@@ -1390,22 +1519,46 @@ export function createAudioManager({
       return playBlobNow(memBlob, hash);
     }
 
-    // 2. 記憶體尚無錄音：於同一個點擊事件內同步退回內建語音
-    const spokeFallback = triggerSpeechFallback();
-
-    // 3. 背景把本機保存讀進記憶體，或排入背景下載供下次點擊使用（絕不自動播出）
-    const cEpoch = cacheEpoch;
-    const pEpoch = prefetchEpoch;
-    audioStore.getAudio(hash, nowFn()).then((storedBlob) => {
-      if (cEpoch !== cacheEpoch || pEpoch !== prefetchEpoch) return;
-      if (storedBlob) {
-        setMemoryBlob(hash, storedBlob);
-        return;
+    // 2. 單字庫沒有的字、或確定沒有錄音：同步用手機語音
+    if (!expectRecording || isNotFoundInMemory(hash, getToday())) {
+      const spoke = triggerSpeechFallback();
+      if (expectRecording) notify('missing');
+      if (!isNotFoundInMemory(hash, getToday())) {
+        const cEpoch = cacheEpoch;
+        audioStore.getAudio(hash, nowFn()).then((storedBlob) => {
+          if (cEpoch !== cacheEpoch) return;
+          if (storedBlob) setMemoryBlob(hash, storedBlob);
+          else enqueueNetworkFetch(hash, token, { front: true });
+        }).catch(() => {});
       }
-      enqueueNetworkFetch(hash, token, { front: true });
-    }).catch(() => {});
+      return spoke;
+    }
 
-    return spokeFallback;
+    // 3. 等錄音。先在點擊當下用同一個播放器播無聲片段，iPhone 才允許稍後播出
+    deferred = true;
+    const audio = getOrCreateSharedAudio();
+    try {
+      audio.src = SILENT_WAV;
+      audio.play()?.catch?.(() => {});
+    } catch {
+      // ignore
+    }
+    activeOnEnd = typeof onEnd === 'function' ? onEnd : null;
+    if (typeof onLoading === 'function') onLoading();
+
+    waitForRecording(hash, token, () => seq !== playbackSeq).then(({ blob, reason }) => {
+      if (seq !== playbackSeq) return;
+      if (blob) {
+        playBlobNow(blob, hash);
+      } else if (reason === 'missing') {
+        notify('missing');
+        triggerSpeechFallback();
+      } else {
+        giveUp(reason);
+      }
+    }).catch(() => giveUp('failed'));
+
+    return true;
   }
 
   /**
