@@ -507,6 +507,7 @@ async function mountAppForReview({
 // 必修 1：點擊當下只看記憶體，沒有錄音時於同一點擊事件內同步觸發內建語音；有錄音時同步呼叫 play()
 // ============================================================================
 
+// T-019（Evan 2026-12-31）：有錄音但還沒抓到時改為等錄音，不再立即用手機語音。
 test('PR #12 Review 必修 #1: 404 或尚未載入記憶體時，內建語音在點擊事件內同步觸發；已進記憶體時 audio.play() 亦同步觸發', async () => {
   const audioEnv = createAudioTestEnv();
   const fakeIdb = createFakeIndexedDB();
@@ -520,23 +521,24 @@ test('PR #12 Review 必修 #1: 404 或尚未載入記憶體時，內建語音在
       fetchImpl: async () => ({ ok: false, status: 404, async arrayBuffer() { return new ArrayBuffer(0); } }),
     });
 
-    // 情境 A：錄音只在 IndexedDB、還沒進記憶體 → 必須在同一個同步呼叫堆疊內觸發 speechSynthesis.speak，不可等 IDB
+    // 情境 A：錄音只在 IndexedDB、還沒進記憶體 → 點擊當下先播無聲片段解鎖，讀到後播錄音，不用手機語音
     manager.speak('subsidy', { lang: 'en-US', rate: 1, token: 'tok', mode: 'github' });
-    assert.equal(audioEnv.speechCalls.length, 1, '記憶體沒有錄音時，必須同步呼叫 speechSynthesis.speak');
-    assert.equal(audioEnv.playCalls.length, 0, '不應在點擊後非同步播出錄音');
-
-    // 背景已把 IndexedDB 錄音讀進記憶體，但絕不自動播出
+    assert.equal(audioEnv.playCalls.length, 1, '必須在點擊當下同步呼叫 audio.play() 解鎖');
     await new Promise((r) => setTimeout(r, 30));
-    assert.equal(audioEnv.playCalls.length, 0, '背景預熱進記憶體後不可自動播出');
+    assert.equal(audioEnv.playCalls.length, 2, '讀到本機錄音後播出');
+    assert.equal(audioEnv.speechCalls.length, 0);
 
     // 情境 B：現在記憶體已有錄音 → 下一次點擊必須同步呼叫 audio.play()
     manager.speak('subsidy', { lang: 'en-US', rate: 1, token: 'tok', mode: 'github' });
-    assert.equal(audioEnv.playCalls.length, 1, '記憶體已有錄音時，必須同步呼叫 audio.play()');
-    assert.equal(audioEnv.speechCalls.length, 1, '不應再呼叫內建語音');
+    assert.equal(audioEnv.playCalls.length, 3, '記憶體已有錄音時，必須同步呼叫 audio.play()');
+    assert.equal(audioEnv.speechCalls.length, 0, '不應呼叫內建語音');
 
-    // 情境 C：404 單字 → 點擊當下同步呼叫 speechSynthesis.speak
+    // 情境 C：404 單字 → 等查完才用手機語音；之後再按就在點擊當下同步觸發
     manager.speak('missingword', { lang: 'en-US', rate: 1, token: 'tok', mode: 'github' });
-    assert.equal(audioEnv.speechCalls.length, 2, '404 單字必須在點擊當下同步觸發內建語音');
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(audioEnv.speechCalls.length, 1);
+    manager.speak('missingword', { lang: 'en-US', rate: 1, token: 'tok', mode: 'github' });
+    assert.equal(audioEnv.speechCalls.length, 2, '已知沒有錄音時，點擊當下同步觸發');
   } finally {
     audioEnv.restore();
   }
@@ -576,9 +578,12 @@ test('PR #12 Review 必修 #2: IndexedDB 開啟卡住或 onblocked 時，短逾�
         },
       });
 
-      // 剛開啟時還沒下載好，點喇叭應同步退回內建語音，不會完全沒聲音
+      // 剛開啟時還沒下載好（離線也沒有網路問題時）：按下後等錄音，IDB 卡住不影響
+      const fallbackNote = `${mode}: 按下後應抓到並播放錄音`;
       manager.speak('subsidy', { lang: 'en-US', rate: 1, token: 'tok', mode: 'github' });
-      assert.equal(audioEnv.speechCalls.length, 1, `${mode}: 點喇叭不可沒聲音`);
+      await new Promise((r) => setTimeout(r, 120));
+      assert.equal(audioEnv.speechCalls.length, 0, fallbackNote);
+      assert.equal(audioEnv.playCalls.length, 2, fallbackNote);
 
       // 預載在 IDB 逾時／blocked 後應改用記憶體保存並正常向 GitHub 下載
       manager.prefetchCards([{ word: 'subsidy', example: '' }], { token: 'tok', mode: 'github', accent: 'en-US' });
@@ -589,7 +594,7 @@ test('PR #12 Review 必修 #2: IndexedDB 開啟卡住或 onblocked 時，短逾�
 
       // 下一次點喇叭應直接播錄音
       manager.speak('subsidy', { lang: 'en-US', rate: 1, token: 'tok', mode: 'github' });
-      assert.equal(audioEnv.playCalls.length, 1, `${mode}: 下載後應正常播放錄音`);
+      assert.equal(audioEnv.playCalls.length, 3, `${mode}: 下載後應正常播放錄音`);
     } finally {
       audioEnv.restore();
     }

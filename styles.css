@@ -3739,3 +3739,14 @@ textarea:focus-visible {
 @keyframes quiz-rise { from { opacity: 0; transform: translateY(12px); } }
 @keyframes quiz-shake { 20%, 60% { transform: translateX(-7px); } 40%, 80% { transform: translateX(7px); } }
 @keyframes quiz-star { from { transform: scale(0) rotate(-90deg); } }
+
+/* T-019：等錄音下載 */
+.speak-btn.loading,
+.speak-icon-btn.loading,
+.speak-pill-btn.loading,
+.example-speak-btn.loading,
+.lookup-speak-btn.loading {
+  opacity: 0.55;
+  outline: 2px dashed currentColor;
+  outline-offset: 2px;
+}

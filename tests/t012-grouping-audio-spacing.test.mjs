@@ -779,7 +779,8 @@ test('T-012 AC-04 & AC-06: 有錄音時各句播各自雜湊、不請求合併�
   }
 });
 
-test('T-012 AC-05: 第 2 句無錄音（404）、離線、下載中 -> 同一次點擊內用內建語音只唸第 2 句', async () => {
+// T-019（Evan 2026-12-31）：有錄音但還沒抓到時改為等錄音，不再立即用手機語音。
+test('T-012 AC-05: 第 2 句無錄音（404）、離線、下載中 -> 只處理第 2 句：404 用內建語音、下載中等錄音、離線提示', async () => {
   const l1 = 'The bridge stood above the narrow creek.';
   const l2 = 'Travelers rested beneath the tall pines.';
   const h1 = computeAudioHash(l1);
@@ -795,7 +796,7 @@ test('T-012 AC-05: 第 2 句無錄音（404）、離線、下載中 -> 同一次
       await app.el('flashcard').click();
       const btns = app.el('back-example').querySelectorAll('.example-speak-btn');
       await btns[1].click();
-      assert.equal(app.audioEnv.playCalls.length, 0);
+      assert.equal(app.audioEnv.playCalls.filter((p) => !p.src.startsWith('data:')).length, 0);
       assert.equal(app.audioEnv.speechCalls.length, 1);
       assert.equal(app.audioEnv.speechCalls[0].text, l2, '只唸第 2 句');
     } finally {
@@ -817,13 +818,12 @@ test('T-012 AC-05: 第 2 句無錄音（404）、離線、下載中 -> 同一次
       await app.el('flashcard').click();
       const btns = app.el('back-example').querySelectorAll('.example-speak-btn');
       await btns[1].click();
-      assert.equal(app.audioEnv.playCalls.length, 0);
-      assert.equal(app.audioEnv.speechCalls.length, 1);
-      assert.equal(app.audioEnv.speechCalls[0].text, l2);
+      assert.equal(app.audioEnv.playCalls.filter((p) => !p.src.startsWith('data:')).length, 0);
+      assert.equal(app.audioEnv.speechCalls.length, 0);
       slowGate.resolve();
       await app.flush(4);
-      // 晚到下載不可疊播
-      assert.equal(app.audioEnv.playCalls.length, 0);
+      assert.equal(app.audioEnv.playCalls.filter((p) => !p.src.startsWith('data:')).length, 1, '下載完成後播第 2 句錄音');
+      assert.equal(app.audioEnv.speechCalls.length, 0);
     } finally {
       app.cleanup();
     }
@@ -840,9 +840,10 @@ test('T-012 AC-05: 第 2 句無錄音（404）、離線、下載中 -> 同一次
       await app.el('flashcard').click();
       const btns = app.el('back-example').querySelectorAll('.example-speak-btn');
       await btns[1].click();
-      assert.equal(app.audioEnv.playCalls.length, 0);
-      assert.equal(app.audioEnv.speechCalls.length, 1);
-      assert.equal(app.audioEnv.speechCalls[0].text, l2);
+      assert.equal(app.audioEnv.playCalls.filter((p) => !p.src.startsWith('data:')).length, 0);
+      await app.flush(4);
+      assert.equal(app.audioEnv.speechCalls.length, 0);
+      assert.match(app.el('toast').textContent, /沒有網路/);
     } finally {
       app.cleanup();
     }

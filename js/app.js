@@ -42,7 +42,7 @@ import {
 } from './storage.js';
 import { fetchWordsFromGitHub, syncPendingToGitHub } from './github.js';
 import { renderMarkdown } from './markdown.js';
-import { createAudioManager, isAnyPronunciationSupported } from './audio.js';
+import { createAudioManager, isAnyPronunciationSupported, normalizeAudioText } from './audio.js';
 import { playCompleteSound, playForgotSound, playRememberSound, prepareSounds } from './sound.js';
 import {
   POS_OPTIONS,
@@ -1283,7 +1283,10 @@ function createLookupEntryElement({
     speakBtn.textContent = '發音';
     speakBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      speakWithButtonFeedback(word, speakBtn);
+      const inLibrary = state.words.some(
+        (w) => normalizeAudioText(w.word) === normalizeAudioText(word),
+      );
+      speakWithButtonFeedback(word, speakBtn, { expectRecording: inLibrary });
     });
     actions.appendChild(speakBtn);
   }
@@ -2087,7 +2090,11 @@ function renderExampleLineActions(lineObj, lineIndex) {
     speakBtn.title = '發音';
     speakBtn.innerHTML = LINE_SPEAK_ICON_SVG;
     const isCurrentlySpeaking = state.speakingLineIndex === lineIndex && state.activeSpeakBtn !== null;
-    if (isCurrentlySpeaking) {
+    if (isCurrentlySpeaking && state.activeSpeakBtn.classList?.contains('loading')) {
+      speakBtn.classList.add('loading');
+      state.activeSpeakBtn = speakBtn;
+      speakBtn.setAttribute('aria-pressed', 'false');
+    } else if (isCurrentlySpeaking) {
       speakBtn.classList.add('speaking');
       speakBtn.setAttribute('aria-pressed', 'true');
       state.activeSpeakBtn = speakBtn;
@@ -5926,6 +5933,7 @@ function handleWordFormSubmit(e) {
 function clearSpeakingButtonState() {
   if (state.activeSpeakBtn) {
     state.activeSpeakBtn.classList?.remove('speaking');
+    state.activeSpeakBtn.classList?.remove('loading');
     if (state.activeSpeakBtn.classList?.contains('example-speak-btn')) {
       state.activeSpeakBtn.setAttribute('aria-pressed', 'false');
     }
@@ -5934,7 +5942,7 @@ function clearSpeakingButtonState() {
   state.speakingLineIndex = null;
 }
 
-function speakWithButtonFeedback(text, buttonEl, { lineIndex = null } = {}) {
+function speakWithButtonFeedback(text, buttonEl, { lineIndex = null, expectRecording = true } = {}) {
   if (!text) return;
   const seq = ++state.speakFeedbackSeq;
   clearSpeakingButtonState();
@@ -5943,6 +5951,22 @@ function speakWithButtonFeedback(text, buttonEl, { lineIndex = null } = {}) {
     rate: state.settings.rate,
     token: getToken(),
     mode: getCurrentMode(),
+    expectRecording,
+    onLoading: () => {
+      if (seq !== state.speakFeedbackSeq) return;
+      state.activeSpeakBtn = buttonEl || null;
+      state.speakingLineIndex = lineIndex;
+      buttonEl?.classList?.add('loading');
+      // 很快就抓到的話不跳訊息
+      setTimeout(() => {
+        if (seq === state.speakFeedbackSeq && buttonEl?.classList?.contains('loading')) {
+          showToast('錄音載入中…');
+        }
+      }, 600)?.unref?.();
+    },
+    onNotice: (message) => {
+      if (seq === state.speakFeedbackSeq) showToast(message, 3500);
+    },
     onStart: () => {
       if (seq !== state.speakFeedbackSeq) return;
       clearSpeakingButtonState();
